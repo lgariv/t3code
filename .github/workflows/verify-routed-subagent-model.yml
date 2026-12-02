@@ -1,0 +1,66 @@
+name: Verify routed subagent model
+on:
+  push:
+    branches: [verify/routed-subagent-model]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 5
+      - name: Select the production patch
+        run: |
+          git switch --detach HEAD^
+          echo "PATCH_BASE=$(git rev-parse HEAD~3)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Capture the completed card on the patch and on the base
+        shell: bash
+        run: |
+          test_file=apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+          run_card() {
+            (cd apps/web && vp test run src/components/chat/MessagesTimeline.browser.test.tsx -t "shows the executed model on a narrow completed Pi subagent card" --maxWorkers=1)
+          }
+          capture() {
+            python3 - "$test_file" "$1" <<'PY'
+          from pathlib import Path
+          import sys
+          path, phase = Path(sys.argv[1]), sys.argv[2]
+          text = path.read_text()
+          start = text.index('  it("shows the executed model on a narrow completed Pi subagent card"')
+          prefix, test = text[:start], text[start:]
+          test = test.replace('<div style={{ width: 350 }}>', '<div data-testid="routed-pi-card" style={{ width: 350 }}>', 1)
+          assertion = '    await expect.element(screen.getByText("Claude Sonnet 5.5", { exact: true })).toBeVisible();'
+          assert assertion in test
+          test = test.replace(assertion, f'    await page.getByTestId("routed-pi-card").screenshot({{ path: "routed-subagent-{phase}.png" }});\n{assertion}', 1)
+          path.write_text(prefix + test)
+          PY
+          }
+          capture after
+          run_card
+          git restore -- "$test_file"
+          git restore --source="$PATCH_BASE" -- apps/web/src/components/chat/V2LifecycleRow.tsx
+          capture before
+          if run_card > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "::error::The card regression unexpectedly passed on the original renderer"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          test -f apps/web/src/components/chat/routed-subagent-before.png
+          git restore -- "$test_file" apps/web/src/components/chat/V2LifecycleRow.tsx
+          mkdir -p "$RUNNER_TEMP/routed-card-evidence"
+          mv apps/web/src/components/chat/routed-subagent-{before,after}.png "$RUNNER_TEMP/routed-card-evidence/"
+      - name: Upload browser proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: routed-subagent-before-after
+          path: ${{ runner.temp }}/routed-card-evidence
+          if-no-files-found: error
+      - name: Check the patch
+        run: vp run check:changed "$PATCH_BASE" --concurrency 2
+
