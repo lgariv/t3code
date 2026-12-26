@@ -1,0 +1,29 @@
+name: Verify delegated model persistence
+on:
+  push:
+    branches: [verify/routed-subagent-model]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PATCH_BASE: cbaa5325c4a4d3519fa77bb5fe35cce6767de4e6
+      PATCH_HEAD: cb04dad9e13446f90b0821e96c949d1eb2cedde7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the production patch
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --stat "$PATCH_BASE" "$PATCH_HEAD"
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Verify model persistence and follow-up isolation in the server
+        run: |
+          git restore --source="$GITHUB_SHA" --worktree -- apps/server/testkit/story/ProviderEvents.ts apps/server/stories/DelegatedTasks.story.ts
+          cd apps/server
+          vp test run stories/DelegatedTasks.story.ts -t "waits for an unread child steer before waking the parent" --maxWorkers=1

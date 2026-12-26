@@ -271,6 +271,7 @@ export const ProviderEvents = {
     options: {
       readonly retainRequests?: ReadonlyArray<string>;
       readonly childTurnsContinue?: true;
+      readonly reportedModel?: string;
     } = {},
   ) =>
     builder(
@@ -279,8 +280,11 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.turnCompleted")(function* (turn, ctx) {
         const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const run = runs.find((candidate) => candidate.id === turn.runId);
+        const event = providerTurn(turn, "completed", yield* DateTime.now);
         return {
           events: [
+            ...(options.reportedModel ? [{ ...event,
+              providerTurn: { ...event.providerTurn, model: options.reportedModel } }] : []),
             {
               type: "turn.terminal",
               driver: turn.driver,

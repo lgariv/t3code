@@ -30,8 +30,19 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
       Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
-      Story.emit(Provider.turnCompleted(child)),
+      Story.emit(Provider.turnCompleted(child, { reportedModel: "claude-code/claude-sonnet-5-5" })),
       Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.projection(parent, (p) => {
+        const first = p.subagents[0]!;
+        assert.equal(first.executedModel, "claude-code/claude-sonnet-5-5");
+        assert.equal(first.model, first.modelSelection?.model);
+        assert.notEqual(first.model, first.executedModel);
+        assert.include(first.result, "the provider reported running claude-code/claude-sonnet-5-5.");
+      }),
+      Story.projection(child, (p) => {
+        assert.equal(p.thread.modelSelection.model, p.runs[0]!.modelSelection.model);
+        assert.notEqual(p.thread.modelSelection.model, "claude-code/claude-sonnet-5-5");
+      }),
       Story.emit(Provider.turnCompleted(parent)),
       Story.when(Thread.send(child, "review the follow-up")),
       Story.turnStarts(child, "review the follow-up"),
@@ -43,6 +54,8 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(child, "check the tests too"),
       Story.projection(parent, (p) => {
         assert.lengthOf(p.subagents, 2);
+        assert.equal(p.subagents[0]?.executedModel, "claude-code/claude-sonnet-5-5");
+        assert.isUndefined(p.subagents[1]?.executedModel);
         assert.isNull(p.subagents[1]?.result);
       }),
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
