@@ -1,0 +1,63 @@
+name: Verify routed subagent model
+on:
+  push:
+    branches: [verify/routed-subagent-model]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      PATCH_BASE: cbaa5325c4a4d3519fa77bb5fe35cce6767de4e6
+      PATCH_HEAD: cb04dad9e13446f90b0821e96c949d1eb2cedde7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the production patch
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --stat "$PATCH_BASE" "$PATCH_HEAD"
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Compare the same 350px completed delegate on base and patch
+        shell: bash
+        run: |
+          test_file=apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+          run_card() {
+            git show "$GITHUB_SHA:$test_file" | sed "s/routed-subagent-PHASE.png/routed-subagent-$1.png/g" > "$test_file"
+            (cd apps/web && vp test run src/components/chat/MessagesTimeline.browser.test.tsx -t "shows the executed model on a narrow completed Pi subagent card" --maxWorkers=1)
+          }
+          mkdir -p "$RUNNER_TEMP/routed-card-evidence"
+          git switch --detach "$PATCH_BASE"
+          if run_card before > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "::error::The narrow card already passes on main"
+            exit 1
+          fi
+          tail -70 "$RUNNER_TEMP/before.log"
+          grep -q "Claude Sonnet 5.5" "$RUNNER_TEMP/before.log"
+          mv apps/web/src/components/chat/routed-subagent-before.png "$RUNNER_TEMP/routed-card-evidence/"
+          git restore -- "$test_file"
+          git switch --detach "$PATCH_HEAD"
+          run_card after
+          mv apps/web/src/components/chat/routed-subagent-after.png "$RUNNER_TEMP/routed-card-evidence/"
+          git restore -- "$test_file"
+      - name: Upload browser proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: routed-subagent-before-after
+          path: |
+            ${{ runner.temp }}/routed-card-evidence/*.png
+            apps/web/src/components/chat/routed-subagent-*.png
+          if-no-files-found: warn
+      - name: Check the patch
+        if: always()
+        run: |
+          git restore -- apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
+          git switch --detach "$PATCH_HEAD"
+          vp run check:changed "$PATCH_BASE" --concurrency 1 --timeout 600

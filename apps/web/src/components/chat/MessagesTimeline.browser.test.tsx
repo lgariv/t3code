@@ -41,6 +41,7 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
+import { V2LifecycleRow } from "./V2LifecycleRow";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -741,6 +742,81 @@ describe("MessagesTimeline work rows", () => {
       }
     },
   );
+
+  it("shows the executed model on a narrow completed Pi subagent card", async () => {
+    setup();
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const title = "Review the implementation";
+    const result =
+      "Requested model router/auto; the provider reported running claude-code/claude-sonnet-5-5.\n\n" +
+      "The reviewed changes are ready to merge.";
+    const task: OrchestrationV2Subagent = {
+      id: NodeId.make("pi-delegate"),
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("pi"),
+      providerInstanceId: ProviderInstanceId.make("pi"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make("pi-child"),
+      nativeTaskRef: null,
+      prompt: title,
+      title,
+      model: "router/auto",
+      executedModel: "claude-code/claude-sonnet-5-5",
+      status: "completed",
+      result,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    using _threadOutlineAtom = vi
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
+      .mockReturnValue(Atom.make({ projection: { subagents: [task] } }) as never);
+
+    await using screen = await render(
+      <div data-testid="routed-pi-card" style={{ width: 350 }}>
+        <V2LifecycleRow
+          environmentId={ENVIRONMENT_ID}
+          item={{
+            id: TurnItemId.make("pi-delegate"),
+            threadId: task.threadId,
+            runId: null,
+            nodeId: task.id,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            type: "subagent",
+            title,
+            prompt: task.prompt,
+            result,
+            status: task.status,
+            subagentId: task.id,
+            childThreadId: task.childThreadId,
+            providerInstanceId: task.providerInstanceId,
+            origin: task.origin,
+            driver: task.driver,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          }}
+          runs={[]}
+          onOpenThread={() => {}}
+        />
+      </div>,
+    );
+    const card = page.getByTestId("routed-pi-card");
+    await card.screenshot({ path: "routed-subagent-PHASE.png" });
+    await expect.element(screen.getByText("Claude Sonnet 5.5", { exact: true })).toBeVisible();
+    const label = screen.getByText("Claude Sonnet 5.5", { exact: true }).element();
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+    expect(card.element().scrollWidth).toBeLessThanOrEqual(351);
+    expect(card.element().textContent).not.toContain("Requested model");
+  });
 
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
