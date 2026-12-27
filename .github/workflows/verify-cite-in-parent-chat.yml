@@ -1,0 +1,79 @@
+name: Verify Cite in parent chat
+on:
+  push:
+    branches: [verify/cite-in-parent-chat-1227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'lgariv/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      PATCH_BASE: 46a97e28d4d3348ca931211d75cc331e692108da
+      PATCH_HEAD: a2b45d9ec7304d062fbee854c46468aa9cda1d06
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Select the source revision
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --check "$PATCH_BASE" HEAD
+          git diff --stat "$PATCH_BASE" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install the project Chromium build
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Capture the same thread before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/review"
+          mkdir -p "$evidence"
+          test_file=apps/web/src/components/ReviewProof.browser.test.tsx
+          test ! -e "$test_file"
+          restore_fixture() {
+            rm -f -- "$test_file" apps/web/src/components/proof-*.png
+            git restore -- apps/web/test/fakeEnvironment.ts
+          }
+          trap restore_fixture EXIT
+          capture() {
+            phase=$1
+            git switch --detach "$2"
+            git show "$GITHUB_SHA:.github/proof/ReviewProof.tsx" | sed "s/PROOF_PHASE/$phase/g" > "$test_file"
+            (cd apps/web && vp test run src/components/ReviewProof.browser.test.tsx --maxWorkers=1 --testTimeout=45000)
+            mv apps/web/src/components/proof-*.png "$evidence/"
+            restore_fixture
+          }
+          capture before "$PATCH_BASE"
+          capture after "$PATCH_HEAD"
+          (cd "$evidence" && sha256sum *.png)
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cite-in-parent-chat-before-after
+          path: ${{ runner.temp }}/review/*.png
+          if-no-files-found: error
+      - name: Verify draft boundaries and delayed native choices
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$PATCH_HEAD"
+          proof=packages/client-runtime/src/composerEditor/citationBoundaries.test.ts
+          test ! -e "$proof"
+          trap 'rm -f -- "$proof"' EXIT
+          git show "$GITHUB_SHA:.github/proof/native.mjs" > "$RUNNER_TEMP/native.mjs"
+          node "$RUNNER_TEMP/native.mjs"
+          git show "$GITHUB_SHA:.github/proof/citationBoundaries.ts" > "$proof"
+          (cd packages/client-runtime && vp test run src/composerEditor/citationBoundaries.test.ts --maxWorkers=1 --reporter=verbose)
+      - name: Run the repository checks on the clean proposed commit
+        if: always()
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+          vp run check:changed "$PATCH_BASE" --concurrency 1 --timeout 600
