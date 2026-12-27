@@ -63,6 +63,7 @@ import {
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadItem,
   type OrchestratorMcpThreadReadPage,
+  type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
@@ -1787,10 +1788,10 @@ function timelineItemWithin(
  * for a non-empty page.
  */
 function timelineItemsWithinBudget(
-  envelope: Omit<OrchestratorMcpThreadReadPage, "items">,
+  envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
   inputs: ReadonlyArray<Parameters<typeof prepareTimelineItem>[0]>,
   newestFirst: boolean,
-  pageFor: (read: OrchestratorMcpThreadReadPage) => OrchestratorMcpThreadReadPage,
+  pageFor: (read: OrchestratorMcpThreadReadResult) => OrchestratorMcpThreadReadPage,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const emptyBytes = jsonBytes(pageFor({ ...envelope, items: [] }));
@@ -2075,71 +2076,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const loadReadableThread = Effect.fn("OrchestratorMcpService.loadReadableThread")(function* (
-    scope: McpInvocationScope,
-    threadId: ThreadId,
-    runLimit: number,
-  ) {
-    const { parent } = yield* loadCaller(scope, []);
-    const exactShell = yield* threadManagement
-      .getThreadShell(threadId)
-      .pipe(Effect.mapError(threadManagementFailure));
-    const candidate = exactShell === null ? readableDelegatedTaskId(threadId) : null;
-    const shell =
-      candidate === null
-        ? exactShell
-        : yield* threadManagement
-            .getThreadShell(candidate)
-            .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
-      return yield* threadNotFound(
-        threadManagement,
-        scope,
-        threadId,
-        // Handoff sources of every version match this exact text when an import never landed.
-        scope.client?.linked === true && isMovedThreadId(threadId)
-          ? `Thread ${threadId} is no longer available.`
-          : `Thread ${threadId} was not found.`,
-      );
-    }
-    const input = { projectId: shell.projectId, threadId: shell.id };
-    // Acknowledging a caller's child-task result matches it against every run and transfer.
-    if (
-      parent !== undefined &&
-      shell.lineage.parentThreadId === parent.thread.id &&
-      shell.lineage.relationshipToParent === "subagent"
-    ) {
-      const target = yield* threadManagement
-        .getProjectThreadRecords(input, [
-          "runs",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-        ])
-        .pipe(Effect.mapError(threadManagementFailure));
-      return { parent, target, shell, runCount: target.runs.length } as const;
-    }
-    // Long threads hold thousands of runs; the read shows only the recent and active ones.
-    const [records, runCount] = yield* Effect.all([
-      threadManagement.getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
-        latestRunLimit: runLimit,
-        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-        runtimeRequestStatuses: ["pending"],
-      }),
-      threadManagement.getRunCount(shell.id),
-    ]).pipe(Effect.mapError(threadManagementFailure));
-    const { providerTurns } =
-      records.runs.length === 0
-        ? { providerTurns: [] }
-        : yield* threadManagement
-            .getProjectThreadRecords(input, ["providerTurns"], {
-              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
-            })
-            .pipe(Effect.mapError(threadManagementFailure));
-    const target = { ...records, providerTurns, contextTransfers: [] };
-    return { parent, target, shell, runCount } as const;
-  });
-
   const readPrompts = Effect.fn("OrchestratorMcpService.readPrompts")(function* (
     threadId: ThreadId,
     input: OrchestratorMcpThreadReadInput,
@@ -2208,6 +2144,71 @@ const make = Effect.gen(function* () {
       hasMore: newestFirst ? opposite : matches.length > page.length,
       totalItems,
     };
+  });
+
+  const loadReadableThread = Effect.fn("OrchestratorMcpService.loadReadableThread")(function* (
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+    runLimit: number,
+  ) {
+    const { parent } = yield* loadCaller(scope, []);
+    const exactShell = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(threadManagementFailure));
+    const candidate = exactShell === null ? readableDelegatedTaskId(threadId) : null;
+    const shell =
+      candidate === null
+        ? exactShell
+        : yield* threadManagement
+            .getThreadShell(candidate)
+            .pipe(Effect.mapError(threadManagementFailure));
+    if (shell === null || shell.deletedAt !== null) {
+      return yield* threadNotFound(
+        threadManagement,
+        scope,
+        threadId,
+        // Handoff sources of every version match this exact text when an import never landed.
+        scope.client?.linked === true && isMovedThreadId(threadId)
+          ? `Thread ${threadId} is no longer available.`
+          : `Thread ${threadId} was not found.`,
+      );
+    }
+    const input = { projectId: shell.projectId, threadId: shell.id };
+    // Acknowledging a caller's child-task result matches it against every run and transfer.
+    if (
+      parent !== undefined &&
+      shell.lineage.parentThreadId === parent.thread.id &&
+      shell.lineage.relationshipToParent === "subagent"
+    ) {
+      const target = yield* threadManagement
+        .getProjectThreadRecords(input, [
+          "runs",
+          "providerTurns",
+          "runtimeRequests",
+          "contextTransfers",
+        ])
+        .pipe(Effect.mapError(threadManagementFailure));
+      return { parent, target, shell, runCount: target.runs.length } as const;
+    }
+    // Long threads hold thousands of runs; the read shows only the recent and active ones.
+    const [records, runCount] = yield* Effect.all([
+      threadManagement.getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
+        latestRunLimit: runLimit,
+        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        runtimeRequestStatuses: ["pending"],
+      }),
+      threadManagement.getRunCount(shell.id),
+    ]).pipe(Effect.mapError(threadManagementFailure));
+    const { providerTurns } =
+      records.runs.length === 0
+        ? { providerTurns: [] }
+        : yield* threadManagement
+            .getProjectThreadRecords(input, ["providerTurns"], {
+              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+    const target = { ...records, providerTurns, contextTransfers: [] };
+    return { parent, target, shell, runCount } as const;
   });
 
   const loadProviders = providerRegistry.getProviders;
@@ -4548,18 +4549,18 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
-    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      const view = input.view ?? "messages";
+    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, request) {
+      const view = request.view ?? "messages";
       const promptsOnly = view === "prompts";
-      if (!promptsOnly && input.query !== undefined) {
+      if (!promptsOnly && request.query !== undefined) {
         return yield* failure("invalid_request", "Use query with view=prompts.");
       }
-      const requestedRunLimit = promptsOnly
-        ? 0
-        : (input.runLimit ??
-          (input.itemId !== undefined || input.afterPosition !== undefined
-            ? 0
-            : DEFAULT_THREAD_RUN_LIMIT));
+      const input = promptsOnly ? { ...request, runLimit: 0 } : request;
+      const requestedRunLimit =
+        input.runLimit ??
+        (input.itemId !== undefined || input.afterPosition !== undefined
+          ? 0
+          : DEFAULT_THREAD_RUN_LIMIT);
       const { parent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
@@ -4641,24 +4642,23 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const promptThread = promptsOnly
+        ? { threadId: shell.id, title: "", link: threadLinkFor(scope, shell.id) }
+        : undefined;
       const firstPage =
         input.afterPosition === undefined &&
         input.itemId === undefined &&
         (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-      const thread = promptsOnly
-        ? { threadId: shell.id, title: "", link: threadLinkFor(scope, shell.id) }
-        : threadDetail(
-            scope,
-            target,
-            runCount,
-            timeline.totalItems,
-            shell,
-            yield* Clock.currentTimeMillis,
-            firstPage,
-          );
-      const effectiveRunLimit = promptsOnly
-        ? 0
-        : (input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0));
+      const thread = threadDetail(
+        scope,
+        target,
+        runCount,
+        timeline.totalItems,
+        shell,
+        yield* Clock.currentTimeMillis,
+        firstPage,
+      );
+      const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
         effectiveRunLimit === 0
           ? []
@@ -4666,8 +4666,8 @@ const make = Effect.gen(function* () {
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
-      const pageFor = (read: OrchestratorMcpThreadReadPage) =>
-        threadReadPageFor(scope, input, read);
+      const pageFor = (read: OrchestratorMcpThreadReadResult) =>
+        threadReadPageFor(scope, input, promptThread ? { ...read, thread: promptThread } : read);
       const note = promptsOnly
         ? "Keep view=prompts and the same query. " + THREAD_READ_TRUNCATED_NOTE
         : THREAD_READ_TRUNCATED_NOTE;
