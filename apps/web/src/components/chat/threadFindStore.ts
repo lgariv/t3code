@@ -30,6 +30,7 @@ export interface ThreadFindLocalSelection {
 export interface ThreadFindState {
   readonly threadKey: string | null;
   readonly query: string;
+  readonly userMessagesOnly: boolean;
   readonly seed: { readonly threadKey: string; readonly query: string } | null;
   readonly offset: number;
   readonly start: ThreadFindStart | undefined;
@@ -42,6 +43,7 @@ export interface ThreadFindState {
 export const CLOSED_THREAD_FIND: ThreadFindState = {
   threadKey: null,
   query: "",
+  userMessagesOnly: false,
   seed: null,
   offset: 0,
   start: undefined,
@@ -98,10 +100,6 @@ export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => vo
   };
 }
 
-function readThreadFindPosition(threadKey: string, query: string): ThreadFindStart | undefined {
-  return timelineFor(threadKey)?.readPosition(query);
-}
-
 /**
  * Navigates the timeline showing the thread when find newly opens there. A
  * timeline that starts showing the thread later (a search result opened find
@@ -119,7 +117,9 @@ export function openThreadFind(threadKey: string): void {
   const current = previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND;
   const value = previous.seed?.threadKey === threadKey ? previous.seed.query : current.query;
   const query = value.trim();
-  const start = query ? readThreadFindPosition(threadKey, query) : undefined;
+  const start = query
+    ? timelineFor(threadKey)?.readPosition(query, current.userMessagesOnly)
+    : undefined;
   announceOpening(previous, threadKey);
   store.setState({
     ...current,
@@ -159,6 +159,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
     threadKey,
     query: find.query,
+    userMessagesOnly: false,
     seed: previous.seed?.threadKey === threadKey ? null : previous.seed,
     offset: 0,
     start: find.start,
@@ -176,10 +177,17 @@ export function setThreadFindSelection(threadKey: string, query: string): void {
   else store.setState({ seed: { threadKey, query } });
 }
 
-export function setThreadFindQuery(threadKey: string, query: string): void {
-  const start = readThreadFindPosition(threadKey, query.trim());
-  findStoreFor(threadKey).setState((previous) => ({
+export function setThreadFindQuery(
+  threadKey: string,
+  query: string,
+  userMessagesOnly?: boolean,
+): void {
+  const store = findStoreFor(threadKey);
+  const scope = userMessagesOnly ?? store.getState().userMessagesOnly;
+  const start = timelineFor(threadKey)?.readPosition(query.trim(), scope);
+  store.setState((previous) => ({
     query,
+    userMessagesOnly: scope,
     offset: 0,
     start,
     localSelection: null,

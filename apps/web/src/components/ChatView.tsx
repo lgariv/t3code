@@ -4280,6 +4280,7 @@ export default function ChatView(props: ChatViewProps) {
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
+              supportsUserMessagesOnly: serverConfig?.threadFindUserMessagesOnly === true,
               progressive: serverConfig?.threadFindProgressive === true,
               serverSkills: serverConfig?.threadFindServerSkills === true,
               providerInstanceId: activeProviderInstanceId,

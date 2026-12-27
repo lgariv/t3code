@@ -63,7 +63,6 @@ import {
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadItem,
   type OrchestratorMcpThreadReadPage,
-  type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
@@ -94,7 +93,18 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValues,
 } from "@t3tools/contracts/settings";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import {
+  collectAssistantCitations,
+  expandAssistantCitationsForProvider,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
+import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+  userTextOfComposerContext,
+} from "@t3tools/shared/composerContextReferences";
+import { countThreadSearchOccurrences, isHumanThreadPrompt } from "@t3tools/shared/threadSearch";
 import {
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
@@ -148,6 +158,7 @@ import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
   ProjectionRecordFilter,
+  ProjectionTimelinePage,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
@@ -1631,8 +1642,25 @@ function commandPage(
   };
 }
 
+function humanPromptText(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+): string | undefined {
+  if (isAttachmentOnlyBootstrapPrompt(item.text)) return undefined;
+  const body = item.context ? item.text : upgradeLegacyContextMessage(item.text).text;
+  const prose = replaceComposerContextReferences(userTextOfComposerContext(body), () => "");
+  let text = "";
+  let cursor = 0;
+  for (const { start, end, citation } of collectAssistantCitations(prose)) {
+    text += prose.slice(cursor, start) + (citation.comment ?? "");
+    cursor = end;
+  }
+  text = userTextOfExpandedCitations(text + prose.slice(cursor)).trim();
+  return text ? withoutWebhookUrlToken(text) : undefined;
+}
+
 // A single large item can take many budget probes. Format and redact the full source once.
 function prepareTimelineItem(input: {
+  readonly promptsOnly: boolean;
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
@@ -1640,7 +1668,8 @@ function prepareTimelineItem(input: {
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }) {
   const { item } = input.row;
-  const itemText = turnItemText(item);
+  const itemText =
+    input.promptsOnly && item.type === "user_message" ? item.text : turnItemText(item);
   const text =
     itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
   const offset = textPageStart(text, input.textOffset ?? 0);
@@ -1758,10 +1787,10 @@ function timelineItemWithin(
  * for a non-empty page.
  */
 function timelineItemsWithinBudget(
-  envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
+  envelope: Omit<OrchestratorMcpThreadReadPage, "items">,
   inputs: ReadonlyArray<Parameters<typeof prepareTimelineItem>[0]>,
   newestFirst: boolean,
-  pageFor: (read: OrchestratorMcpThreadReadResult) => OrchestratorMcpThreadReadPage,
+  pageFor: (read: OrchestratorMcpThreadReadPage) => OrchestratorMcpThreadReadPage,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const emptyBytes = jsonBytes(pageFor({ ...envelope, items: [] }));
@@ -2109,6 +2138,76 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(threadManagementFailure));
     const target = { ...records, providerTurns, contextTransfers: [] };
     return { parent, target, shell, runCount } as const;
+  });
+
+  const readPrompts = Effect.fn("OrchestratorMcpService.readPrompts")(function* (
+    threadId: ThreadId,
+    input: OrchestratorMcpThreadReadInput,
+    newestFirst: boolean,
+    limit: number,
+  ) {
+    // Keep positions in the visible timeline. Look past non-matches in bounded batches,
+    // including on the other side of a cursor so neither direction advertises empty pages.
+    let totalItems = Number.POSITIVE_INFINITY;
+    const scan = Effect.fnUntraced(function* (backward: boolean, boundary: number, count: number) {
+      const rows: Array<ProjectionTimelinePage["items"][number]> = [];
+      let cursor = boundary;
+      while (rows.length < count) {
+        const page = yield* threadManagement
+          .getTimelinePage(threadId, {
+            view: "user",
+            limit: 64,
+            ...(input.itemId !== undefined
+              ? { itemId: input.itemId }
+              : backward
+                ? { beforePosition: cursor }
+                : { afterPosition: cursor }),
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        totalItems = Math.min(totalItems, page.totalItems);
+        for (const row of backward ? page.items.toReversed() : page.items) {
+          if (
+            row.position >= totalItems ||
+            row.item.type !== "user_message" ||
+            !isHumanThreadPrompt(row)
+          )
+            continue;
+          const text = humanPromptText(row.item);
+          if (
+            text === undefined ||
+            (input.query !== undefined && countThreadSearchOccurrences(text, input.query) === 0)
+          )
+            continue;
+          rows.push({ ...row, item: { ...row.item, text, title: null } });
+          if (rows.length === count) break;
+        }
+        if (input.itemId !== undefined || !(backward ? page.hasEarlier : page.hasMore)) break;
+        const next = (backward ? page.items[0] : page.items.at(-1))?.position;
+        if (
+          next === undefined ||
+          (backward ? next >= cursor : next <= cursor || next >= totalItems - 1)
+        )
+          break;
+        cursor = next;
+      }
+      return rows;
+    });
+    const before = input.beforePosition ?? Number.POSITIVE_INFINITY;
+    const after = input.afterPosition ?? -1;
+    const matches = yield* scan(newestFirst, newestFirst ? before : after, limit + 1);
+    const opposite =
+      input.itemId === undefined &&
+      (newestFirst ? before < totalItems : after >= 0) &&
+      (yield* scan(!newestFirst, newestFirst ? before - 1 : after + 1, 1)).length > 0;
+    const page = matches
+      .slice(0, limit)
+      .filter((row) => input.itemId !== undefined || row.position > after);
+    return {
+      items: newestFirst ? page.reverse() : page,
+      hasEarlier: newestFirst ? matches.length > page.length : opposite,
+      hasMore: newestFirst ? opposite : matches.length > page.length,
+      totalItems,
+    };
   });
 
   const loadProviders = providerRegistry.getProviders;
@@ -4450,31 +4549,38 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      const requestedRunLimit =
-        input.runLimit ??
-        (input.itemId !== undefined || input.afterPosition !== undefined
-          ? 0
-          : DEFAULT_THREAD_RUN_LIMIT);
+      const view = input.view ?? "messages";
+      const promptsOnly = view === "prompts";
+      if (!promptsOnly && input.query !== undefined) {
+        return yield* failure("invalid_request", "Use query with view=prompts.");
+      }
+      const requestedRunLimit = promptsOnly
+        ? 0
+        : (input.runLimit ??
+          (input.itemId !== undefined || input.afterPosition !== undefined
+            ? 0
+            : DEFAULT_THREAD_RUN_LIMIT));
       const { parent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
         requestedRunLimit,
       );
-      const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const visible = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+      const visible = promptsOnly
+        ? yield* readPrompts(shell.id, input, newestFirst, limit)
+        : yield* threadManagement
+            .getTimelinePage(shell.id, {
+              ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+              ...(newestFirst
+                ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+                : {}),
+              limit,
+              view,
+              ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
       const { itemId } = input;
       const exactActivity = view === "activity" && itemId !== undefined;
       let timeline = visible;
@@ -4519,7 +4625,7 @@ const make = Effect.gen(function* () {
         }
       }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
-      for (const row of timeline.items) {
+      for (const row of promptsOnly ? [] : timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
         const ids = messageIdsByThread.get(row.sourceThreadId) ?? [];
         ids.push(row.item.messageId);
@@ -4539,16 +4645,20 @@ const make = Effect.gen(function* () {
         input.afterPosition === undefined &&
         input.itemId === undefined &&
         (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-      const thread = threadDetail(
-        scope,
-        target,
-        runCount,
-        timeline.totalItems,
-        shell,
-        yield* Clock.currentTimeMillis,
-        firstPage,
-      );
-      const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
+      const thread = promptsOnly
+        ? { threadId: shell.id, title: "", link: threadLinkFor(scope, shell.id) }
+        : threadDetail(
+            scope,
+            target,
+            runCount,
+            timeline.totalItems,
+            shell,
+            yield* Clock.currentTimeMillis,
+            firstPage,
+          );
+      const effectiveRunLimit = promptsOnly
+        ? 0
+        : (input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0));
       const recentRuns =
         effectiveRunLimit === 0
           ? []
@@ -4556,8 +4666,11 @@ const make = Effect.gen(function* () {
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
-      const pageFor = (read: OrchestratorMcpThreadReadResult) =>
+      const pageFor = (read: OrchestratorMcpThreadReadPage) =>
         threadReadPageFor(scope, input, read);
+      const note = promptsOnly
+        ? "Keep view=prompts and the same query. " + THREAD_READ_TRUNCATED_NOTE
+        : THREAD_READ_TRUNCATED_NOTE;
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
@@ -4565,10 +4678,11 @@ const make = Effect.gen(function* () {
           nextPosition: null,
           hasMore: timeline.hasMore,
           ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
-          note: THREAD_READ_TRUNCATED_NOTE,
+          note,
         },
         timeline.items.map((row) => ({
           row,
+          promptsOnly,
           maxChars,
           messagesByThreadId,
           pastedTextSources:
@@ -4585,7 +4699,7 @@ const make = Effect.gen(function* () {
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );
       const tasks =
-        parent === undefined
+        promptsOnly || parent === undefined
           ? []
           : directAppOwnedChildTasks(
               {
@@ -4633,7 +4747,7 @@ const make = Effect.gen(function* () {
       }
       const earlierPosition =
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
-      if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
+      if (!readPastEnd) observe?.(view === "activity" ? "agentActivity" : "agentMessages", page);
       return pageFor({
         thread,
         recentRuns,
@@ -4641,7 +4755,7 @@ const make = Effect.gen(function* () {
         nextPosition: visible.items.length > 0 ? (items.at(-1)?.position ?? null) : null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
-        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
+        ...(items.some((item) => item.textTruncated) ? { note } : {}),
       });
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {

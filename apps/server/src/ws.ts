@@ -2490,6 +2490,7 @@ export const layerServerConfigWsRpc = (options: {
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           threadFind: true,
+          threadFindUserMessagesOnly: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,

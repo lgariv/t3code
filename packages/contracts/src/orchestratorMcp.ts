@@ -569,7 +569,8 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   }),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
-  view: Schema.optional(Schema.Literals(["messages", "activity"])),
+  view: Schema.optional(Schema.Literals(["messages", "activity", "prompts"])),
+  query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   afterPosition: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
   beforePosition: Schema.optional(NonNegativeInt),
   limit: Schema.optional(clampedPositiveInt(100)).annotate({ description: "Max 100." }),
@@ -709,7 +710,7 @@ export type OrchestratorMcpThreadReadItem = typeof OrchestratorMcpThreadReadItem
 /**
  * What `t3_thread_read` returns. Clients outside a thread (the CLI, linked environments on other
  * versions) get every `OrchestratorMcpThreadReadResult` field. An agent's items are short, and its
- * later pages only identify the thread.
+ * later pages only identify the thread. Prompt-only reads always omit thread details and runs.
  */
 export const OrchestratorMcpThreadReadPage = Schema.Struct({
   ...OrchestratorMcpThreadReadResult.fields,

@@ -1,5 +1,6 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationV2Actor,
   OrchestrationV2TurnItemJson,
   OrchestrationV2SearchThreadInput,
   type OrchestrationV2ProjectedTurnItem,
@@ -9,6 +10,7 @@ import {
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
+  isHumanThreadPrompt,
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
@@ -29,6 +31,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { isThreadHistoryHumanUserMessage } from "./threadHistoryPaging.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
@@ -294,7 +297,9 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId"> & {
+        readonly createdBy?: OrchestrationV2Actor;
+      };
     })[],
     ProjectionStoreV2Error
   >,
@@ -322,6 +327,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId: ThreadId,
         cwd: Schema.optional(Schema.String),
         query: Schema.optional(Schema.String),
+        userMessagesOnly: Schema.Boolean,
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
@@ -409,7 +415,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, noneSelectedLabel } = input;
+      const { threadId, theme, noneSelectedLabel, userMessagesOnly = false } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
       const active = yield* sql<{ cwd: string | null; sequence: number }>`
@@ -435,14 +441,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
-      const cacheKey = yield* encodeCacheKey({
+      const documentOptions = {
         threadId,
         cwd,
-        query: input.query,
+        userMessagesOnly,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
-      });
+      };
+      const cacheKey = yield* encodeCacheKey({ ...documentOptions, query: input.query });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
       if (cached?.sequence === sequence) {
@@ -451,26 +458,22 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         scans.set(cacheKey, cached);
         return { result: resultForSelection(selected, cached.documents, cached.sequence) };
       }
-      const documentKey = yield* encodeCacheKey({
-        threadId,
-        cwd,
-        skills: input.skills ?? [],
-        ...(theme === undefined ? {} : { theme }),
-        ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
-      });
+      const documentKey = yield* encodeCacheKey(documentOptions);
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence)
         return { rendered: rendered.documents, cwd, sequence, cacheKey, documentKey };
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       // Only fetch output for likely visuals. The full payload can include the entire HTML source.
-      const renders = yield* sql<{
-        thread_id: ThreadId;
-        turn_item_id: TurnItemId;
-        run_id: FindDocument["runId"];
-        toolName: string;
-        output: string | null;
-      }>`
+      const renders = userMessagesOnly
+        ? []
+        : yield* sql<{
+            thread_id: ThreadId;
+            turn_item_id: TurnItemId;
+            run_id: FindDocument["runId"];
+            toolName: string;
+            output: string | null;
+          }>`
         SELECT thread_id, turn_item_id, run_id,
           json_extract(payload_json, '$.toolName') AS toolName,
           payload_json -> '$.output' AS output
@@ -491,10 +494,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         : [];
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter((row) =>
-          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-            row.item.type,
-          ),
+        .filter(
+          (row) =>
+            row.item.type === "user_input_request" ||
+            (userMessagesOnly
+              ? isThreadHistoryHumanUserMessage(row.item)
+              : ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)),
         );
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
@@ -575,6 +580,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const { item } = decoded;
           if (item.type !== "user_input_request" || !item.questionAnswer) continue;
           foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          if (input.userMessagesOnly) continue;
           // The timeline replaces an answered Claude resume prompt with its run's compaction.
           if (
             item.runId !== null &&
@@ -674,11 +680,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const { item } = decoded;
+            const key = textKey(item, cwd, input.skills ?? [], input.theme);
             const segments =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
+              (input.userMessagesOnly && !isHumanThreadPrompt(decoded)) ||
+              (item.type === "assistant_message" &&
+                row.emptyText &&
+                embeddedResultRunIds.has(item.runId))
                 ? []
                 : key.text.length <= 32_768
                   ? yield* Cache.get(textCache.text, key)

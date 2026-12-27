@@ -1,3 +1,34 @@
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+
+// Older schedules can have only the message id. Imported transcripts can keep just the
+// user role and the sender note added by withMessageSenderNote.
+export function isHumanThreadPrompt({
+  item,
+  visibility,
+}: Pick<OrchestrationV2ProjectedTurnItem, "item" | "visibility">): boolean {
+  return (
+    visibility !== "synthetic" &&
+    item.type === "user_message" &&
+    item.createdBy === "user" &&
+    item.creationSource !== "mcp" &&
+    item.senderThreadId === undefined &&
+    item.linkedSender === undefined &&
+    item.context?.guest === undefined &&
+    item.idleCompaction === undefined &&
+    !item.workflowScript &&
+    item.scheduledTaskId === undefined &&
+    !item.messageId.startsWith("scheduled-task-message:") &&
+    !item.messageId.startsWith("async-answer:") &&
+    !item.messageId.startsWith("message:mcp:") &&
+    !(
+      item.creationSource === "server" &&
+      /^\[T3 Code: (?:the agent in T3 thread |scheduled task |this message came through T3 Code's tools,)/.test(
+        item.text,
+      )
+    )
+  );
+}
+
 // A typed straight apostrophe or double quote finds a curly one: iOS keyboards type "’" and "“”".
 const FOLDABLE_CHARACTER = /[ς‘’“”]/;
 const foldCharacters = (text: string) =>

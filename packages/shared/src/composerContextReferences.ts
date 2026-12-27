@@ -594,6 +594,13 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
+/** Drop the context envelope and its labels from a provider-projected prompt. */
+export function userTextOfComposerContext(text: string): string {
+  const start = text.lastIndexOf(MARKER_ENVELOPE_PREFIX);
+  if (start === -1 || !text.trimEnd().endsWith(ENVELOPE_CLOSE)) return text;
+  return text.slice(0, start).replace(PROVIDER_MARKER, "");
+}
+
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
  * answers store it. Only an envelope right after its own marker is removed; typed XML stays.

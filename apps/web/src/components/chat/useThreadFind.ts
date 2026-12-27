@@ -35,6 +35,7 @@ const EMPTY_SKILLS: readonly InlineSkill[] = [];
 export function useThreadFind({
   thread,
   enabled,
+  supportsUserMessagesOnly = false,
   progressive = false,
   serverSkills = false,
   providerInstanceId = null,
@@ -42,6 +43,7 @@ export function useThreadFind({
 }: {
   thread: ScopedThreadRef | null;
   enabled: boolean;
+  supportsUserMessagesOnly?: boolean;
   progressive?: boolean;
   serverSkills?: boolean;
   providerInstanceId?: ProviderInstanceId | null;
@@ -55,6 +57,7 @@ export function useThreadFind({
   const store = threadFindStoreOf(useOwnerWindow());
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const userMessagesOnly = supportsUserMessagesOnly && state.userMessagesOnly;
   const trackLiveContent = isOpen && state.query.trim().length > 0;
   // Read only while find is open with a query: streamed deltas otherwise re-render
   // ThreadFindProvider on every token even while find is closed.
@@ -80,6 +83,7 @@ export function useThreadFind({
   const remote = useServerResults(
     isOpen ? thread : null,
     state.query,
+    userMessagesOnly,
     restart ? 0 : state.offset,
     requestId,
     restart ?? state.start,
@@ -114,6 +118,7 @@ export function useThreadFind({
     findOpen: isOpen,
     findExpanded,
     findQuery,
+    findUserMessagesOnly: userMessagesOnly,
     activeFindMatch:
       entryId !== undefined && occurrence !== undefined
         ? { entryId, runId: runId ?? null, occurrence }
@@ -266,6 +271,12 @@ export function useThreadFind({
     barProps: {
       open: isOpen,
       query: state.query,
+      userMessagesOnly,
+      onUserMessagesOnlyChange: supportsUserMessagesOnly
+        ? (pressed: boolean) => {
+            if (threadKey !== null) setThreadFindQuery(threadKey, state.query, pressed);
+          }
+        : undefined,
       matchCount: count,
       counting,
       activeIndex,
@@ -291,6 +302,7 @@ export interface TimelineFields {
   readonly findOpen: boolean;
   readonly findExpanded: boolean;
   readonly findQuery: string;
+  readonly findUserMessagesOnly: boolean;
   readonly activeFindMatch: ThreadFindMatch | null;
   readonly findNavigationId: number;
 }
@@ -302,6 +314,7 @@ function sameTimeline(a: TimelineFields, b: TimelineFields) {
     a.findOpen === b.findOpen &&
     a.findExpanded === b.findExpanded &&
     a.findQuery === b.findQuery &&
+    a.findUserMessagesOnly === b.findUserMessagesOnly &&
     a.findNavigationId === b.findNavigationId &&
     (aMatch === null || bMatch === null
       ? aMatch === bMatch
@@ -329,6 +342,7 @@ function rebaseLocalSelection(
 function useServerResults(
   thread: ScopedThreadRef | null,
   query: string,
+  userMessagesOnly: boolean,
   offset: number,
   navigationId: number,
   start: ThreadFindStart | undefined,
@@ -353,6 +367,7 @@ function useServerResults(
           input: buildThreadFindInput({
             threadId,
             query: debouncedQuery,
+            userMessagesOnly,
             theme,
             start,
             offset,
@@ -379,6 +394,7 @@ function useServerResults(
         thread.environmentId,
         thread.threadId,
         normalizedQuery,
+        userMessagesOnly,
         serverSkills ? providerInstanceId : skillLabels,
         theme,
         answerLabel,

@@ -815,7 +815,7 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  readonly view?: "messages" | "activity" | "user";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -12804,7 +12804,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
               AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-              AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+              AND type IN ('user_message', 'assistant_message', 'proposed_plan')
+              ${options.view === "user" ? sql`AND type = 'user_message'` : sql``}`;
 
       // The cursor is a visible position. Find its key from the nearer end, skipping the
       // lookup entirely for the first page in either direction.
@@ -12919,7 +12920,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      row.item.type === "user_message" ||
+                      (options.view !== "user" &&
+                        ["assistant_message", "proposed_plan"].includes(row.item.type))
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

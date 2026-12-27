@@ -3,11 +3,15 @@ import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orches
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
-export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;
+export type ThreadFindPositionReader = (
+  query: string,
+  userMessagesOnly: boolean,
+) => ThreadFindStart | undefined;
 
 export function buildThreadFindInput({
   threadId,
   query,
+  userMessagesOnly,
   theme,
   start,
   offset,
@@ -18,6 +22,7 @@ export function buildThreadFindInput({
 }: {
   readonly threadId: ThreadId;
   readonly query: string;
+  readonly userMessagesOnly?: boolean;
   readonly theme: "dark" | "light";
   readonly start: ThreadFindStart | undefined;
   readonly offset: number;
@@ -34,6 +39,7 @@ export function buildThreadFindInput({
     query,
     theme,
     noneSelectedLabel,
+    ...(userMessagesOnly ? { userMessagesOnly } : {}),
     ...(start ? { start } : {}),
     ...(offset !== 0 ? { offset } : {}),
     ...(serverSkills

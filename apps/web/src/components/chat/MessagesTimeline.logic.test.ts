@@ -32,6 +32,7 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import {
   computeStableMessagesTimelineRows,
+  isThreadFindUserMessage,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
@@ -330,6 +331,26 @@ describe("deriveMessagesTimelineRows", () => {
       expect(computeStableMessagesTimelineRows(settledRows, stable).result).toEqual(settledRows);
     },
   );
+
+  it("excludes a forwarded user-role prompt from My messages only highlights", () => {
+    const { visibleTurnItems } = makeStreamingTimelineFixture();
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: visibleTurnItems.map((row) =>
+          row.item.type === "user_message" && row.item.messageId === "history-user"
+            ? { ...row, item: { ...row.item, senderThreadId: ThreadId.make("sender") } }
+            : row,
+        ),
+        optimisticMessages: [],
+      }),
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.some((row) => row.id === "history-user")).toBe(true);
+    expect(rows.filter(isThreadFindUserMessage).map((row) => row.id)).toEqual(["live-user"]);
+  });
 
   it("formats the compaction label in the app locale", () => {
     const fixture = makeStreamingTimelineFixture();
