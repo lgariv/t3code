@@ -190,6 +190,7 @@ function revealThreadFindMatch(
 export function useThreadFindNavigation({
   container,
   query,
+  userMessagesOnly,
   match,
   navigationId,
   rowIndex,
@@ -202,6 +203,7 @@ export function useThreadFindNavigation({
 }: {
   container: HTMLElement | null;
   query: string;
+  userMessagesOnly: boolean;
   match: ThreadFindMatch | null;
   navigationId: number;
   rowIndex: number;
@@ -301,6 +303,7 @@ export function useThreadFindNavigation({
   useThreadFindHighlights({
     container,
     query,
+    userMessagesOnly,
     activeRowId: match?.entryId ?? null,
     activeOccurrence: match?.occurrence ?? 0,
     navigationId,

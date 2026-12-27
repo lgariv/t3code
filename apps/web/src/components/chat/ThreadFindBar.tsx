@@ -7,9 +7,11 @@ import {
   type Ref,
 } from "react";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, UserRoundIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Toggle } from "../ui/toggle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import {
   formatThreadFindCount,
@@ -21,6 +23,8 @@ import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 interface ThreadFindBarProps {
   readonly open: boolean;
   readonly query: string;
+  readonly userMessagesOnly?: boolean;
+  readonly onUserMessagesOnlyChange?: ((pressed: boolean) => void) | undefined;
   readonly matchCount: number;
   readonly counting?: boolean;
   readonly status: "loading" | "error" | null;
@@ -74,6 +78,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
 
   if (!props.open) return null;
 
+  const scopeLabel = gt`My messages only`;
   const navigationDisabled =
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -112,6 +117,25 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           onKeyDown={handleKeyDown}
         />
         <InputGroupAddon align="inline-end" inset="pill">
+          {props.onUserMessagesOnlyChange ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toggle
+                    size="xs"
+                    variant="ghost"
+                    aria-label={scopeLabel}
+                    pressed={props.userMessagesOnly}
+                    onPressedChange={props.onUserMessagesOnlyChange}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    <UserRoundIcon />
+                  </Toggle>
+                }
+              />
+              <TooltipPopup describesTrigger={false}>{scopeLabel}</TooltipPopup>
+            </Tooltip>
+          ) : null}
           <span aria-live="polite" className="sr-only">
             {announcement.text}
           </span>

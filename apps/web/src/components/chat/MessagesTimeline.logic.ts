@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
+import { isHumanThreadPrompt } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
@@ -3074,6 +3075,14 @@ export function deriveMessagesTimelineRows(
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
+}
+
+export function isThreadFindUserMessage(row: MessagesTimelineRow): boolean {
+  return (
+    row.kind === "message" &&
+    row.projectedItem !== undefined &&
+    isHumanThreadPrompt(row.projectedItem)
+  );
 }
 
 function timelineRowIsOwnUserMessage(

@@ -40,7 +40,7 @@ describe("thread find store", () => {
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey, focusRequestId: 1 });
 
     setThreadFindQuery(threadKey, " needle ");
-    expect(readPosition).toHaveBeenLastCalledWith("needle");
+    expect(readPosition).toHaveBeenLastCalledWith("needle", false);
     // Opening again refocuses and restarts the search from where the viewport is.
     openThreadFind(threadKey);
     expect(navigate).toHaveBeenCalledTimes(1);
@@ -51,6 +51,12 @@ describe("thread find store", () => {
       navigationId: 2,
       requestId: 2,
     });
+    setThreadFindQuery(threadKey, "needle", true);
+    setThreadFindQuery(threadKey, "needles");
+    openThreadFind(threadKey);
+    expect(readPosition).toHaveBeenLastCalledWith("needles", true);
+    openThreadFindOnQuery(threadKey, { query: "assistant reply" });
+    expect(useThreadFindStore.getState().userMessagesOnly).toBe(false);
     detach();
   });
 
@@ -68,7 +74,7 @@ describe("thread find store", () => {
     setThreadFindQuery(threadKey, "needle");
     setThreadFindSelection(sideChat.threadKey, "side");
     openThreadFind(threadKey);
-    expect(readPosition).toHaveBeenLastCalledWith("needle");
+    expect(readPosition).toHaveBeenLastCalledWith("needle", false);
     expect(useThreadFindStore.getState().start).toEqual({ entryId: "entry-9", occurrence: 1 });
     expect(sideChat.readPosition).not.toHaveBeenCalled();
     openThreadFindOnQuery(threadKey, { query: "other" });

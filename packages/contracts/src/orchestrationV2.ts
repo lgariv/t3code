@@ -5351,6 +5351,7 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 }
 
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
+  userMessagesOnly: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
   /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */

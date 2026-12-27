@@ -264,12 +264,21 @@ function affectsSearchableText(record: MutationRecord): boolean {
 export function useThreadFindHighlights(input: {
   readonly container: HTMLElement | null;
   readonly query: string;
+  readonly userMessagesOnly?: boolean;
   readonly activeRowId: string | null;
   readonly activeOccurrence: number;
   readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
 }): void {
-  const { container, query, activeRowId, activeOccurrence, navigationId, onActiveRange } = input;
+  const {
+    container,
+    query,
+    userMessagesOnly,
+    activeRowId,
+    activeOccurrence,
+    navigationId,
+    onActiveRange,
+  } = input;
 
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
@@ -293,7 +302,11 @@ export function useThreadFindHighlights(input: {
     const paint = makeThreadFindHighlightPainter(container);
     paintRef.current = paint;
     const repaint = () => {
-      const rows = new Set(container.querySelectorAll("[data-timeline-row-id]"));
+      const rows = new Set(
+        container.querySelectorAll(
+          userMessagesOnly ? "[data-thread-find-user]" : "[data-timeline-row-id]",
+        ),
+      );
       const ranges: ThreadFindRange[] = [];
       for (const row of rows) {
         let matches = cache.get(row);
@@ -361,6 +374,7 @@ export function useThreadFindHighlights(input: {
         "hidden",
         "data-thread-find-fold",
         "data-timeline-row-id",
+        "data-thread-find-user",
         "data-thread-find-text",
         "data-thread-find-ignore",
         "data-thread-find-math",
@@ -383,7 +397,7 @@ export function useThreadFindHighlights(input: {
       highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
       highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
     };
-  }, [container, query]);
+  }, [container, query, userMessagesOnly]);
 
   // onActiveRange is read at paint time: its identity follows the caller's
   // layout inputs, and repainting the active highlight for those is wasted work.

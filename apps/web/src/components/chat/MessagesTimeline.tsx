@@ -120,6 +120,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  isThreadFindUserMessage,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -391,6 +392,7 @@ interface MessagesTimelineProps {
   historyControls?: MessagesTimelineHistoryControls | undefined;
   findExpanded?: boolean;
   findQuery?: string;
+  findUserMessagesOnly?: boolean;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
   turnNavigationRef?: Ref<TimelineTurnNavigation>;
@@ -458,6 +460,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findOpen = false,
   findExpanded = false,
   findQuery = "",
+  findUserMessagesOnly = false,
   activeFindMatch = null,
   findNavigationId = 0,
   turnNavigationRef,
@@ -1660,6 +1663,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   const listHeader = (
     <>
+      {activeFindMatch && rows[0]?.id === activeFindMatch.entryId ? <div className="h-12" /> : null}
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
@@ -1800,6 +1804,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     entries: timelineEntries,
     container: timelineViewportElement,
     query: normalizedFindQuery,
+    userMessagesOnly: findUserMessagesOnly,
     match: activeFindMatch,
     navigationId: findNavigationId,
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
@@ -2229,6 +2234,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       data-message-id={
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
+      data-thread-find-user={isThreadFindUserMessage(row) ? "" : undefined}
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
       {isWorkLogRow ? (

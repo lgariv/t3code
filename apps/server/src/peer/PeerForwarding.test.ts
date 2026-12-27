@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -18,11 +19,16 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpThreadListItem,
+  OrchestratorMcpThreadReadPage,
+} from "@t3tools/contracts/orchestratorMcp";
 import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -45,6 +51,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -372,55 +379,55 @@ const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
     ),
   );
 
-const seedBoxState = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
-    yield* projectStore.apply({
-      sequence: 1,
-      eventId: EventId.make("seed:project:box"),
-      aggregateKind: "project",
-      aggregateId: boxProject,
-      occurredAt: "2026-10-18T00:00:00.000Z",
-      commandId: null,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      type: "project.created",
-      payload: {
-        projectId: boxProject,
-        title: "t3code",
-        workspaceRoot: "/box/t3code",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: "2026-10-18T00:00:00.000Z",
-        updatedAt: "2026-10-18T00:00:00.000Z",
-      },
-    });
-    const eventSink = yield* EventSink.EventSinkV2;
-    const boxShell = {
-      ...liveThreadShell(boxThread, { runtimeMode: "auto" }),
+const seedBoxState = Effect.fn("PeerForwarding.test.seedBoxState")(function* (
+  history: readonly OrchestrationV2DomainEvent[],
+) {
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  yield* projectStore.apply({
+    sequence: 1,
+    eventId: EventId.make("seed:project:box"),
+    aggregateKind: "project",
+    aggregateId: boxProject,
+    occurredAt: "2026-10-18T00:00:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
       projectId: boxProject,
-    };
-    const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-      {
-        id: EventId.make("seed:thread:box"),
-        type: "thread.created",
-        threadId: boxThread,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: idleThreadProjection(boxShell).thread,
-      },
-      {
-        id: EventId.make("seed:run:box"),
-        type: "run.created",
-        threadId: boxThread,
-        runId: boxRun,
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: makeRun(boxThread, "running"),
-      },
-    ];
-    yield* eventSink.write({ events });
-  }),
-).pipe(Layer.provide(ProjectStore.layer));
+      title: "t3code",
+      workspaceRoot: "/box/t3code",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-10-18T00:00:00.000Z",
+      updatedAt: "2026-10-18T00:00:00.000Z",
+    },
+  });
+  const eventSink = yield* EventSink.EventSinkV2;
+  const boxShell = {
+    ...liveThreadShell(boxThread, { runtimeMode: "auto" }),
+    projectId: boxProject,
+  };
+  const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+    {
+      id: EventId.make("seed:thread:box"),
+      type: "thread.created",
+      threadId: boxThread,
+      occurredAt: DateTime.makeUnsafe(0),
+      payload: idleThreadProjection(boxShell).thread,
+    },
+    {
+      id: EventId.make("seed:run:box"),
+      type: "run.created",
+      threadId: boxThread,
+      runId: boxRun,
+      occurredAt: DateTime.makeUnsafe(0),
+      payload: makeRun(boxThread, "running"),
+    },
+  ];
+  yield* eventSink.write({ events: [...events, ...history] });
+});
 
 const layerNamedProjectsRoot = Layer.effect(
   ManagedProjectFolders.ManagedProjectFolders,
@@ -437,7 +444,11 @@ const layerNamedProjectsRoot = Layer.effect(
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
  * as one that link started.
  */
-const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
+const serveBox = (
+  seen: Ref.Ref<Seen>,
+  linkSession: Ref.Ref<string>,
+  history: readonly OrchestrationV2DomainEvent[] = [],
+) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-peer-forwarding-box-",
@@ -459,7 +470,9 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(FetchHttpClient.layer),
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provideMerge(seedBoxState),
+      Layer.provideMerge(
+        Layer.effectDiscard(seedBoxState(history)).pipe(Layer.provide(ProjectStore.layer)),
+      ),
       Layer.provide(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
@@ -617,11 +630,14 @@ const makeLaptop = Effect.gen(function* () {
   };
 });
 
-const setupLinked = (access: AuthMcpClientAccess = "auto") =>
+const setupLinked = (
+  access: AuthMcpClientAccess = "auto",
+  history: readonly OrchestrationV2DomainEvent[] = [],
+) =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
-    const b = yield* serveBox(seen, linkSession);
+    const b = yield* serveBox(seen, linkSession, history);
     const a = yield* makeLaptop;
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
@@ -953,6 +969,123 @@ it.effect("brings a repository to a linked environment, only through full access
       }
       expect((yield* Ref.get(seen)).clones).toHaveLength(1);
       expect((yield* Ref.get(seen)).projects).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("pages and searches human prompts on the linked server before returning text", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        messageId: MessageId.make("answer"),
+        text: "excluded quote",
+        prefix: "",
+        suffix: "",
+        start: 0,
+        end: 14,
+        comment: "Keep tests",
+      });
+      const messages = [
+        { text: "Ship the patch" },
+        { text: "excluded assistant", role: "assistant" },
+        { text: "excluded forwarded", senderThreadId: ThreadId.make("sender") },
+        { text: "excluded schedule", scheduledTaskId: ScheduledTaskId.make("nightly") },
+        { text: "excluded system", createdBy: "system" },
+        {
+          text: projectComposerContextForProvider({
+            text: "Include docs [excluded reference](t3-context://v1/thread/thread_1)",
+            records: [],
+          }),
+        },
+        {
+          text: '[T3 Code: the agent in T3 thread "agent" sent this message, not the user.]\n\nexcluded import',
+        },
+        ...Array.from({ length: 64 }, () => ({
+          text: "excluded agent",
+          createdBy: "agent" as const,
+        })),
+        { text: `Ship on Friday. ${quote}` },
+        { text: "excluded latest", createdBy: "agent" },
+      ] as const;
+      const history = messages.flatMap((message, index) =>
+        importedMessageEvents({
+          prefix: "fixture",
+          threadId: boxThread,
+          index,
+          message: {
+            role: "role" in message ? message.role : "user",
+            text: message.text,
+            createdAt: "2026-10-18T00:00:00.000Z",
+          },
+        }).map((event): OrchestrationV2DomainEvent => {
+          if ("role" in message) return event;
+          if (event.type === "message.updated")
+            return { ...event, payload: { ...event.payload, ...message } };
+          if (event.type !== "turn-item.updated" || event.payload.type !== "user_message")
+            return event;
+          return {
+            ...event,
+            payload: { ...event.payload, ...message, title: "excluded preview" },
+          };
+        }),
+      );
+      const { a } = yield* setupLinked("auto", history);
+      const read = Effect.fnUntraced(function* (args: Record<string, unknown>) {
+        const input = { environmentId: box.environmentId, threadId: boxThread, ...args };
+        const result = yield* a.call("thread:laptop-full", "t3_thread_read", input);
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        if (args.view === "prompts") expect(JSON.stringify(result)).not.toContain("excluded");
+        return yield* Schema.decodeUnknownEffect(OrchestratorMcpThreadReadPage)(
+          result.structuredContent,
+        );
+      });
+      const prompts = { view: "prompts" };
+      const newest = yield* read({ ...prompts, limit: 2, runLimit: 1 });
+      expect(newest.items.map((item) => item.text)).toEqual([
+        "Include docs",
+        "Ship on Friday. Keep tests",
+      ]);
+      expect(newest.earlierPosition).toBe(5);
+      expect(newest.recentRuns).toEqual([]);
+      expect(newest.thread.title).toBe("");
+      const older = yield* read({ ...prompts, limit: 2, beforePosition: newest.earlierPosition });
+      expect(older.items.map((item) => item.text)).toEqual(["Ship the patch"]);
+      expect(older.earlierPosition).toBeUndefined();
+      const search = { ...prompts, query: "SHIP", limit: 1 };
+      const first = yield* read({ ...search, afterPosition: -1 });
+      expect(first.items[0]?.text).toBe("Ship the patch");
+      expect(first.hasMore).toBe(true);
+      const last = yield* read({
+        ...search,
+        afterPosition: first.nextPosition,
+        maxCharsPerItem: 4,
+      });
+      expect(last.items[0]?.text).toBe("Ship");
+      expect(last.hasMore).toBe(false);
+      const tail = yield* read({
+        ...search,
+        itemId: last.items[0]?.itemId,
+        textOffset: last.items[0]?.nextTextOffset,
+      });
+      expect(tail.items[0]?.text).toBe(" on Friday. Keep tests");
+      expect((yield* read({ ...prompts, query: "excluded" })).items).toEqual([]);
+      const normal = yield* read({ limit: 2 });
+      expect(normal.items.at(-1)).toMatchObject({ text: "excluded latest", createdBy: "agent" });
+      expect(
+        (yield* read({ ...prompts, itemId: normal.items.at(-1)?.itemId, textOffset: 1 })).items,
+      ).toEqual([]);
+      expect(
+        (yield* read({ ...search, itemId: newest.items[0]?.itemId, textOffset: 1 })).items,
+      ).toEqual([]);
+      const invalid = yield* a.call("thread:laptop-full", "t3_thread_read", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        query: "SHIP",
+      });
+      expect(failureOf(invalid)).toMatchObject({ code: "invalid_request" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

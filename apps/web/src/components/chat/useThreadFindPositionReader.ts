@@ -4,6 +4,7 @@ import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
 import {
+  isThreadFindUserMessage,
   timelineTurnFoldRunIdsByEntryId,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -47,7 +48,18 @@ export function useThreadFindPositionReader({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the timeline viewport's position reader to the thread find registry
   useLayoutEffect(() => {
     if (!timelineViewportElement) return;
-    const read: ThreadFindPositionReader = (query) => {
+    const read: ThreadFindPositionReader = (query, userMessagesOnly) => {
+      if (userMessagesOnly) {
+        return readThreadFindPosition(
+          timelineViewportElement,
+          query,
+          (rowId) => {
+            const start = rows.findIndex((row) => row.id === rowId);
+            return rows.find((row, index) => index >= start && isThreadFindUserMessage(row))?.id;
+          },
+          contentInsetEndAdjustment,
+        );
+      }
       const foldRunIds =
         findFoldRunIds ??
         timelineTurnFoldRunIdsByEntryId(

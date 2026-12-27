@@ -1,6 +1,7 @@
 import { assert, it, describe } from "@effect/vitest";
 import {
   EventId,
+  GuestMessageId,
   MessageId,
   NodeId,
   PlanId,
@@ -8,6 +9,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   TurnItemId,
   ProjectId,
   ThreadId,
@@ -418,7 +420,38 @@ describe("V2 thread find", () => {
           output: { htmlRender: { attachmentId, title: "Report", height: 140 } },
         };
       });
+      const prompt = (id: string, ordinal: number, text: string) => {
+        const message = item(id, ordinal, text, "user_message");
+        if (message.type !== "user_message") return assert.fail("Expected a user message");
+        return message;
+      };
+      const guest = prompt("guest", 8, "Attributed prompt");
       yield* putItems([
+        { ...prompt("forwarded", 7, "Check the build"), createdBy: "agent" },
+        {
+          ...guest,
+          context: {
+            version: 1,
+            records: [],
+            guest: { guestMessageId: GuestMessageId.make("guest"), name: "Pat", text: guest.text },
+          },
+        },
+        {
+          ...prompt("scheduled", 9, "Attributed prompt"),
+          scheduledTaskId: ScheduledTaskId.make("job"),
+        },
+        {
+          ...prompt("sender", 10, "Attributed prompt"),
+          senderThreadId: ThreadId.make("sender"),
+        },
+        {
+          ...prompt(
+            "import",
+            11,
+            '[T3 Code: the agent in T3 thread "sender" sent this message, not the user.]\n\nAttributed prompt',
+          ),
+          creationSource: "server",
+        },
         item("user", 1, "Check **the build**", "user_message"),
         yield* chart("chart", 2, "Check the build. Check the build."),
         yield* chart("older", 3),
@@ -427,13 +460,13 @@ describe("V2 thread find", () => {
         item("url", 6, "[documentation](https://hidden.example/needle)"),
       ]);
       const matches = [];
-      for (let index = 0; index < 5; index++) {
+      for (let index = 0; index < 6; index++) {
         const result = yield* projection.searchThread({
           threadId,
           query: "CHECK THE BUILD",
           index,
         });
-        assert.equal(result.totalMatches, 5);
+        assert.equal(result.totalMatches, 6);
         matches.push(result.match);
       }
       assert.deepEqual(matches, [
@@ -442,14 +475,28 @@ describe("V2 thread find", () => {
         { entryId: "assistant", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 1 },
         { entryId: "plan-item", runId, occurrence: 0 },
+        { entryId: "forwarded", runId, occurrence: 0 },
       ]);
+      const mine = yield* projection.searchThread({
+        threadId,
+        query: "CHECK THE BUILD",
+        userMessagesOnly: true,
+      });
+      assert.equal(mine.totalMatches, 1);
+      assert.deepEqual(mine.navigation, [{ entryId: "user", runId, startIndex: 0, count: 1 }]);
+      const attributed = { threadId, query: "Attributed prompt" };
+      assert.equal((yield* projection.searchThread(attributed)).totalMatches, 4);
+      assert.equal(
+        (yield* projection.searchThread({ ...attributed, userMessagesOnly: true })).totalMatches,
+        0,
+      );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "hidden.example" })).totalMatches,
         0,
       );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
-        4,
+        5,
       );
     }).pipe(
       Effect.provide(
@@ -488,8 +535,11 @@ describe("V2 thread find", () => {
         item("async-answer:question", 2, "quixmorn please", "user_message"),
         item("reply", 3, "Done."),
       ]);
-      for (const query of ["zorblatt", "quixmorn"])
+      for (const query of ["zorblatt", "quixmorn"]) {
         assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+        const mine = yield* projection.searchThread({ threadId, query, userMessagesOnly: true });
+        assert.equal(mine.totalMatches, 0, query);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -674,7 +724,12 @@ describe("V2 thread find", () => {
     Effect.gen(function* () {
       const projection = yield* setup;
       const items = Array.from({ length: 520 }, (_, i) =>
-        item(`message:${i}`, i + 1, i === 8 || i === 510 ? "sentinel" : "other message"),
+        item(
+          `message:${i}`,
+          i + 1,
+          i === 8 || i === 510 ? "sentinel" : "other message",
+          i === 8 ? "user_message" : "assistant_message",
+        ),
       );
       yield* putItems(items);
       const loads = tracePayloadLoads();
@@ -692,6 +747,13 @@ describe("V2 thread find", () => {
       assert.equal(first.totalMatches, 2);
       assert.equal(first.match?.entryId, "message:8");
       assert.equal(last.match?.entryId, "message:510");
+      const mine = yield* projection.searchThread({
+        threadId,
+        query: "sentinel",
+        userMessagesOnly: true,
+      });
+      assert.equal(mine.totalMatches, 1);
+      assert.equal(mine.match?.entryId, "message:8");
     }).pipe(Effect.provide(layerTest)),
   );
 
