@@ -1,0 +1,141 @@
+name: Verify Find my messages
+on:
+  push:
+    branches: [verify/find-my-messages-1227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'lgariv/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      PATCH_BASE: 46a97e28d4d3348ca931211d75cc331e692108da
+      PATCH_HEAD: 8b50523cd3dc4cf61db732e39572ac5f91b6c198
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the source revision
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --check "$PATCH_BASE" HEAD
+          git diff --stat "$PATCH_BASE" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install the project Chromium build
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Capture the same thread before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/review"
+          mkdir -p "$evidence"
+          test_file=apps/web/src/components/ReviewProof.browser.test.tsx
+          test ! -e "$test_file"
+          restore_fixture() {
+            rm -f -- "$test_file"
+            git restore -- apps/web/test/fakeEnvironment.ts
+            git restore -- apps/server/src/orchestration-v2/ThreadFind.test.ts
+            rm -f -- apps/web/src/components/reviewFindProof.json
+          }
+          trap restore_fixture EXIT
+          capture() {
+            phase=$1
+            git switch --detach "$2"
+            git show "$GITHUB_SHA:.github/proof/ReviewProof.tsx" | sed "s/PROOF_PHASE/$phase/g" > "$test_file"
+            server_case=apps/server/src/orchestration-v2/ThreadFind.test.ts
+            git show "$GITHUB_SHA:.github/proof/searchProof.ts" | sed "s/PROOF_PHASE/$phase/g" >> "$server_case"
+            (cd apps/server && vp test run src/orchestration-v2/ThreadFind.test.ts -t 'exports real SQLite search results' --maxWorkers=1)
+            git restore -- "$server_case"
+            sed -i '/^    threadSnapshotPagination: true,/a\    threadFind: true,' apps/web/test/fakeEnvironment.ts
+            grep -q '^    threadFind: true,' apps/web/test/fakeEnvironment.ts
+            if [ "$phase" = after ]; then
+              sed -i '/^    threadSnapshotPagination: true,/a\    threadFindUserMessagesOnly: true,' apps/web/test/fakeEnvironment.ts
+            fi
+            (cd apps/web && vp test run src/components/ReviewProof.browser.test.tsx --maxWorkers=1 --testTimeout=45000)
+            mv apps/web/src/components/proof-*.png "$evidence/"
+            restore_fixture
+          }
+          capture before "$PATCH_BASE"
+          capture after "$PATCH_HEAD"
+          (cd "$evidence" && sha256sum *.png)
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: find-my-messages-before-after
+          path: ${{ runner.temp }}/review/*.png
+          if-no-files-found: error
+      - name: Show the returned prompt pages from linked MCP servers
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$PATCH_HEAD"
+          testFile=apps/server/src/peer/PeerForwarding.test.ts
+          trap 'git restore -- "$testFile"' EXIT
+          node - "$testFile" <<'TRACE'
+          const fs=require("node:fs");
+          const filename=process.argv[2];
+          const src=fs.readFileSync(filename,"utf8");
+          const start=src.indexOf('it.effect("pages and searches human prompts');
+          const marker=src.indexOf('return yield* decodeThreadReadPage(result.structuredContent)',start);
+          if(start<0 || marker<0) throw Error("Missing synthetic prompt test");
+          const report=`
+          if (args.view === "prompts") {
+            const page=result.structuredContent;
+            console.log("Prompt-only agent read", JSON.stringify({
+              input: args,
+              returned: page.items.map(x=>({text:x.text,position:x.position,nextTextOffset:x.nextTextOffset})),
+              hasMore: page.hasMore, nextPosition: page.nextPosition, earlierPosition: page.earlierPosition,
+            }));
+          }
+          `;
+          fs.writeFileSync(filename,src.slice(0,marker)+report+src.slice(marker));
+          TRACE
+          (cd apps/server && vp test run src/peer/PeerForwarding.test.ts -t 'pages and searches human prompts' --maxWorkers=1 --reporter=verbose) | tee "$RUNNER_TEMP/prompts.log"
+          grep -F "Prompt-only agent read" "$RUNNER_TEMP/prompts.log"
+      - name: Exercise the real MCP schemas without paid model calls
+        if: always()
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          (cd apps/server && vp test run src/provider/AgentContextBudget.test.ts src/orchestration-v2/ThreadFind.test.ts --maxWorkers=1)
+          cd evals
+          vp test run mcp-tool-use/run.test.ts --maxWorkers=1
+          trap 'git restore -- mcp-tool-use/run.ts' EXIT
+          node - <<'PROBE'
+          const fs=require("node:fs");
+          const p="mcp-tool-use/run.ts";
+          const src=fs.readFileSync(p,"utf8");
+          const point="const messages = buildMessages(sample);";
+          const i=src.indexOf(point,src.indexOf('if (flags["dry-run"])'));
+          if(i<0)throw Error("Missing request builder");
+          const check=`
+          const probe=sample.base.t3.find(t=>t.name.endsWith("t3_thread_read"));
+          if(!probe || !JSON.stringify(probe.input_schema.properties.view).includes("prompts") || !probe.input_schema.properties.query) throw Error("Missing prompt view or query");
+          if (sample.base.codex && !codexCatalog(sample.base).some(t=>t.name.endsWith("t3_thread_read") && t.description.includes("prompts"))) throw Error("Missing Codex tool schema");
+          console.error("Verified prompt view in the tool catalog for",sample.base.model);
+          `;
+          fs.writeFileSync(p,src.slice(0,i)+check+src.slice(i));
+          PROBE
+          for model in gpt-6.3-astra claude-opus-5-5; do
+            node mcp-tool-use/run.ts --model "$model" --context
+            node mcp-tool-use/run.ts --model "$model" --cases mcp-tool-use/cases/threads-vs-tasks.ndjson --case tt-launched-thread-status-reads --dry-run > "$RUNNER_TEMP/$model.json"
+            node - "$RUNNER_TEMP/$model.json" "$model" <<'REQUEST'
+            const fs=require('node:fs');
+            const request=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+            const model=process.argv[3];
+            if (request.model !== model) throw Error("Wrong model in offline request");
+            if (!(request.input ?? request.messages)?.length) throw Error("No offline input");
+            console.log(model,"offline request built. No provider calls.");
+          REQUEST
+          done
+      - name: Run the repository checks on the clean proposed commit
+        if: always()
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+          vp run check:changed "$PATCH_BASE" --concurrency 1 --timeout 600
