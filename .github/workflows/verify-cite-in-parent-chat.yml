@@ -1,0 +1,55 @@
+name: Verify Cite in parent chat
+on:
+  push:
+    branches: [verify/cite-in-parent-chat-1227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'lgariv/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      PATCH_BASE: dc565276d464396b54e8aece6b1cdb4a404f8f48
+      PATCH_HEAD: 00372aef999ee64f914ac05699e32cabd59ff203
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - name: Select the source revision
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --check "$PATCH_BASE" HEAD
+          git diff --stat "$PATCH_BASE" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install the project Chromium build
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Check button hit targets with a short inline HTML document
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/diagnostics"
+          mkdir -p "$evidence"
+          path=apps/web/src/components/ChatView.browser.test.tsx
+          git show "$GITHUB_SHA:.github/proof/htmlPreview.mjs" > "$RUNNER_TEMP/probe.mjs"
+          try_phase() {
+            git switch --detach "$2"
+            node "$RUNNER_TEMP/probe.mjs" "$1"
+            result=0
+            (cd apps/web && vp test run src/components/ChatView.browser.test.tsx --maxWorkers=1 --testTimeout=15000 --reporter=verbose -t 'verify HTML hit testing') || result=$?
+            git restore -- "$path"
+            find apps/web/src/components -maxdepth 1 -name 'diag-*.png' -exec mv -t "$evidence" {} +
+            return "$result"
+          }
+          ret=0
+          try_phase main "$PATCH_BASE" || ret=1
+          try_phase merge "$PATCH_HEAD" || ret=1
+          exit "$ret"
+      - name: Save the comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: html-cite-placement
+          path: ${{ runner.temp }}/diagnostics/*.png
+          if-no-files-found: error
