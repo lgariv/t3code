@@ -1,0 +1,119 @@
+name: Verify Cite in parent chat
+on:
+  push:
+    branches: [verify/cite-in-parent-chat-1227]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'lgariv/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      PATCH_BASE: dc565276d464396b54e8aece6b1cdb4a404f8f48
+      PATCH_HEAD: 00372aef999ee64f914ac05699e32cabd59ff203
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - name: Select the source revision
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" "$PATCH_HEAD"
+          git diff --check "$PATCH_BASE" HEAD
+          git diff --stat "$PATCH_BASE" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install the project Chromium build
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Capture the same thread before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/review"
+          mkdir -p "$evidence"
+          test_file=apps/web/src/components/ReviewProof.browser.test.tsx
+          test ! -e "$test_file"
+          restore_fixture() {
+            rm -f -- "$test_file" apps/web/src/components/proof-*.png
+            git restore -- apps/web/test/fakeEnvironment.ts
+          }
+          trap restore_fixture EXIT
+          capture() {
+            phase=$1
+            git switch --detach "$2"
+            git show "$GITHUB_SHA:.github/proof/ReviewProof.tsx" | sed "s/PROOF_PHASE/$phase/g" > "$test_file"
+            (cd apps/web && vp test run src/components/ReviewProof.browser.test.tsx --maxWorkers=1 --testTimeout=45000)
+            mv apps/web/src/components/proof-*.png "$evidence/"
+            restore_fixture
+          }
+          capture before "$PATCH_BASE"
+          capture after "$PATCH_HEAD"
+          (cd "$evidence" && sha256sum *.png)
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cite-in-parent-chat-before-after
+          path: ${{ runner.temp }}/review/*.png
+          if-no-files-found: error
+      - name: Verify draft boundaries and delayed native choices
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$PATCH_HEAD"
+          proof=packages/client-runtime/src/composerEditor/citationBoundaries.test.ts
+          test ! -e "$proof"
+          trap 'rm -f -- "$proof"' EXIT
+          git show "$GITHUB_SHA:.github/proof/native.mjs" > "$RUNNER_TEMP/native.mjs"
+          git switch --detach "2e5e2334b0503212144b58a6fb27635d7fbee3d0"
+          node "$RUNNER_TEMP/native.mjs" reproduce
+          git switch --detach "2ace534d933535f59f9a77e103a1ae118349de89"
+          node "$RUNNER_TEMP/native.mjs" prior-draft
+          git switch --detach "$PATCH_HEAD"
+          PICKER_BASE=a2b45d9ec7304d062fbee854c46468aa9cda1d06 node "$RUNNER_TEMP/native.mjs"
+          git show "$GITHUB_SHA:.github/proof/citationBoundaries.ts" > "$proof"
+          (cd packages/client-runtime && vp test run src/composerEditor/citationBoundaries.test.ts --maxWorkers=1 --reporter=verbose)
+      - name: Check the Nitro picker against the queued-run store before and after
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=apps/mobile-nitro/src/state/composerDrafts.test.ts
+          git show "$GITHUB_SHA:.github/proof/nitroQueue.mjs" > "$RUNNER_TEMP/nitroQueue.mjs"
+          trap 'git restore -- "$fixture"' EXIT
+          store_trial() {
+            git switch --detach "$1"
+            node "$RUNNER_TEMP/nitroQueue.mjs" "$2"
+            (cd apps/mobile-nitro && vp test run src/state/composerDrafts.test.ts --maxWorkers=1 --reporter=verbose)
+            git restore -- "$fixture"
+          }
+          store_trial "2ace534d933535f59f9a77e103a1ae118349de89" prior
+          store_trial "$PATCH_HEAD" updated
+      - name: Check the shared parser and the upstream list selection fix
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$PATCH_HEAD"
+          (cd apps/web && vp test run src/composer-list-continuation.test.ts --maxWorkers=1)
+          (cd packages/client-runtime && vp test run src/composerModelMentions.test.ts --maxWorkers=1)
+          (cd packages/shared && vp test run src/composerInlineTokens.test.ts --maxWorkers=1)
+      - name: Exercise local, side-chat and parent citations in HTML previews
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$PATCH_HEAD"
+          trap 'git restore -- apps/web/src/components/ChatView.browser.test.tsx apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx' EXIT
+          git show "$GITHUB_SHA:.github/proof/htmlPreview.mjs" > "$RUNNER_TEMP/htmlPreview.mjs"
+          node "$RUNNER_TEMP/htmlPreview.mjs"
+          (cd apps/web && vp test run src/components/ChatView.browser.test.tsx src/components/files/BrowserDocumentFrame.browser.test.tsx --maxWorkers=1 --testTimeout=45000 --reporter=verbose -t 'citing two subagents|the Cite shortcut quotes HTML preview|a subagent HTML preview quotes|keeps an HTML selection after|offers the same selection toolbar for preview|closes the selection toolbar')
+      - name: Run the repository checks on the clean proposed commit
+        if: always()
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+          vp run check:changed "$PATCH_BASE" --concurrency 1 --timeout 600
