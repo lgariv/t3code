@@ -1442,7 +1442,7 @@ function UserTimelineRow({
 
 // An open tooltip sets aria-describedby on its trigger; hovering its portaled popup ends group-hover.
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100 has-[[data-flagged=true]]:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100 has-[[data-flagged=true]]:opacity-100 group-[:not(:hover)]/flag:flag-only";
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();

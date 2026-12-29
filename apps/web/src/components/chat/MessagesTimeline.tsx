@@ -2192,7 +2192,6 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
-  const selectedFlag = useContext(FlagContext)?.jump;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2211,8 +2210,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     <div
       className={cn(
         "group/flag relative",
-        selectedFlag?.entryId === row.id &&
-          "rounded-lg bg-warning/10 ring-1 ring-inset ring-warning/30",
         isWorkLogRow || isWorkLogEvent
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"

@@ -622,6 +622,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility flag-only {
+  @media not (pointer: coarse) {
+    &:has([data-flagged="true"]):not(:focus-within, :has([aria-describedby])) {
+      :is(button:not([data-flagged="true"]), p, a) {
+        opacity: 0;
+      }
+    }
+  }
+}
+
 @utility dialog-backdrop {
   background: color-mix(in srgb, var(--background) 60%, transparent);
   -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(4px));

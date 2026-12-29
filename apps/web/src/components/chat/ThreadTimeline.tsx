@@ -71,7 +71,7 @@ export function ThreadTimeline({
   }, [activeThreadKey, detailLoading, entries]);
   const jump = messageFlags?.jump;
   const loaded = jump && displayedEntries.some((entry) => entry.id === jump.entryId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start the highlight timer only after remote history has reached the target
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release navigation only after remote history has reached the target
   useEffect(() => {
     if (!jump || !onFlagJumpEnd) return;
     const timeout = setTimeout(onFlagJumpEnd, loaded ? 2200 : 30000);
