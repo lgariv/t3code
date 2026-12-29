@@ -2192,6 +2192,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const jump = useContext(FlagContext)?.jump;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2242,6 +2243,18 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
+      {jump?.entryId === row.id ? (
+        <span
+          key={jump.navigationId}
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute z-10 h-5 w-0.5 animate-flag-arrival rounded-full bg-primary motion-reduce:animate-none",
+            row.kind === "message" && row.message.role === "user"
+              ? "end-1 top-3"
+              : "start-0 top-0.5",
+          )}
+        />
+      ) : null}
       {(row.kind === "work" && row.groupedEntries[0]?.questionAnswer) ||
       row.kind === "html-render" ||
       row.kind === "proposed-plan" ? (
