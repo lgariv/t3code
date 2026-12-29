@@ -11,10 +11,11 @@ jobs:
     timeout-minutes: 35
     env:
       PATCH_BASE: f2d080af0f7424cc5d20f0f5edd6fa62b24b18b2
-      PATCH_HEAD: 021fdb9631035bef122bf41557e0130fa9257b00
+      PATCH_HEAD: d6911c16627dd782046b84acf99500d16e6f46ad
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ env.PATCH_HEAD }}
           fetch-depth: 16
           persist-credentials: false
       - name: Check the feature commit
