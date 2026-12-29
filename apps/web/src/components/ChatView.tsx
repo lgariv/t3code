@@ -46,6 +46,8 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
+import { FlagMenu } from "./chat/MessageFlags";
+import type { MessageFlag } from "@t3tools/contracts/orchestrationV2";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
@@ -3406,6 +3408,19 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+  const flags = serverProjection?.thread.messageFlags ?? [];
+  const [flagJump, setFlagJump] = useState<
+    (MessageFlag & { navigationId: number; threadKey: string }) | null
+  >(null);
+  const jump =
+    flagJump?.threadKey === routeThreadKey &&
+    !isThreadFindActive &&
+    flags.some((flag) => flag.itemId === flagJump.itemId)
+      ? flagJump
+      : null;
+  if (flagJump && !jump) setFlagJump(null);
+  const clearFlagJump = useStableCallback(() => setFlagJump(null));
+  const flagCommand = useOrchestrationCommand(threadEnvironment.updateMetadata);
   const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
@@ -4258,6 +4273,20 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
+              flagMenu={
+                <FlagMenu
+                  timestampFormat={timestampFormat}
+                  flags={flags}
+                  onJump={(flag) => {
+                    closeThreadFindIn(routeThreadKey);
+                    setFlagJump({
+                      ...flag,
+                      navigationId: (flagJump?.navigationId ?? 0) + 1,
+                      threadKey: routeThreadKey,
+                    });
+                  }}
+                />
+              }
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
@@ -4337,6 +4366,19 @@ export default function ChatView(props: ChatViewProps) {
             >
               <ThreadWorkspaceMutationIdProvider workspace={threadWorkspace}>
                 <ThreadTimeline
+                  messageFlags={{
+                    flags,
+                    jump,
+                    toggle: canOperateThread
+                      ? (itemId, flagged) => {
+                          void flagCommand({
+                            environmentId,
+                            input: { threadId, messageFlag: { itemId, flagged } },
+                          });
+                        }
+                      : null,
+                  }}
+                  onFlagJumpEnd={clearFlagJump}
                   turnNavigationRef={turnNavigationRef}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}

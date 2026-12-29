@@ -48,7 +48,12 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type RunId,
+  TurnItemId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -139,6 +144,8 @@ import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSe
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
+  readonly flags: readonly import("@t3tools/contracts/orchestrationV2").MessageFlag[];
+  readonly toggleFlag: ((itemId: TurnItemId, flagged: boolean) => void) | null;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
@@ -485,6 +492,28 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
+function FlagButton({ itemId }: { itemId: TurnItemId | undefined }) {
+  const { flags, toggleFlag } = useActions();
+  const theme = useTheme();
+  const m = useMessages();
+  if (!itemId) return null;
+  const flagged = flags.some((flag) => flag.itemId === itemId);
+  if (!toggleFlag && !flagged) return null;
+  return (
+    <Pressable
+      accessibilityTitle={flagged ? m(msg("Remove flag")) : m(msg("Flag message"))}
+      layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
+      onPress={() => toggleFlag?.(itemId, !flagged)}
+    >
+      <Icon
+        name={flagged ? "flag.fill" : "flag"}
+        size={14}
+        color={flagged ? "#d97706" : theme.iconSubtle}
+      />
+    </Pressable>
+  );
+}
+
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
@@ -771,6 +800,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
+            <FlagButton itemId={message.projectedItem?.sourceItemId} />
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
@@ -955,6 +985,7 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
+          <FlagButton itemId={message.projectedItem?.sourceItemId} />
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -1024,6 +1055,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
+          <FlagButton itemId={message.projectedItem?.sourceItemId} />
           <CopyButton text={text} size={30} />
           {canQuote && hasText ? (
             <Pressable
@@ -1823,7 +1855,12 @@ const WorkRow = memo(function WorkRow(props: {
   );
   return (
     <View>
-      {readTarget !== null && readTitle ? (
+      {answer ? (
+        <View layout={WORK_READ_OUTER}>
+          {header}
+          <FlagButton itemId={row.projectedItem.sourceItemId} />
+        </View>
+      ) : readTarget !== null && readTitle ? (
         // Beside the row, not inside it: a tap on the arrow must not also expand the row.
         <View layout={WORK_READ_OUTER}>
           {header}
@@ -1894,6 +1931,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
             {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
           </Text>
+          <FlagButton itemId={TurnItemId.make(props.planId)} />
           <CopyButton text={contents} size={30} title={m(msg("Copy plan"))} />
           {canQuote ? (
             <Pressable
@@ -2161,7 +2199,12 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
-      return <HtmlRenderEntry entry={entry} />;
+      return (
+        <View>
+          <FlagButton itemId={TurnItemId.make(entry.itemId)} />
+          <HtmlRenderEntry entry={entry} />
+        </View>
+      );
     case "home-widget":
       return <HomeWidgetEntry widgetId={entry.widgetId} />;
     case "mcp-app":

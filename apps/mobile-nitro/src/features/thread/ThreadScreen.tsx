@@ -15,6 +15,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   finishThreadMessageJump,
+  requestThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
   threadMessageJumpStep,
@@ -65,7 +66,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -779,6 +780,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
+    ...(projection?.thread.messageFlags ?? []).map((flag) => ({
+      id: "flag-" + flag.itemId,
+      title: flag.preview || flag.type,
+      icon: "flag.fill",
+      onPress: () =>
+        requestThreadMessageJump(scopedThreadKey(threadRef), MessageId.make(flag.entryId)),
+    })),
     ...(canShowSideChats
       ? [
           {
@@ -2152,10 +2160,20 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  const canFlag = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const flags = projection?.thread.messageFlags;
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
       workspaceRoot: cwd,
+      flags: flags ?? [],
+      toggleFlag: canFlag
+        ? (itemId, flagged) =>
+            void runAtomCommand(appAtomRegistry, threadEnvironment.updateMetadata, {
+              environmentId,
+              input: { threadId, messageFlag: { itemId, flagged } },
+            })
+        : null,
       canQuote,
       canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
@@ -2197,7 +2215,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canFlag,
+      flags,
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

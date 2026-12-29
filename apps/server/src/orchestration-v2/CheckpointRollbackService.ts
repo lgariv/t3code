@@ -578,7 +578,14 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          const flags = freshContext.thread.messageFlags;
+          const keptFlags = flags?.filter(
+            (flag) => !freshContext.runsToRollback.some((run) => run.id === flag.runId),
+          );
+          if (
+            keptFlags?.length !== flags?.length ||
+            (input.requestId !== undefined && unrestorable.length > 0)
+          ) {
             events.push(
               yield* makeEvent({
                 type: "thread.metadata-updated",
@@ -587,12 +594,16 @@ export const layer: Layer.Layer<
                 occurredAt: now,
                 payload: {
                   ...freshContext.thread,
-                  rollbackUnrestored: {
-                    requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
-                  },
+                  ...(keptFlags === undefined ? {} : { messageFlags: keptFlags }),
+                  rollbackUnrestored:
+                    input.requestId === undefined || unrestorable.length === 0
+                      ? freshContext.thread.rollbackUnrestored
+                      : {
+                          requestId: input.requestId,
+                          repositories: unrestorable.map(
+                            (repository) => repository.label ?? path.basename(repository.cwd),
+                          ),
+                        },
                   updatedAt: now,
                 },
               }),

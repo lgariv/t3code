@@ -21,6 +21,8 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { FlagButton, FlagContext } from "./MessageFlags";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
@@ -410,6 +412,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
     },
     [props.routeThreadKey],
   );
+  const jump = useContext(FlagContext)?.jump;
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
   return (
@@ -417,7 +420,14 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
       <ConversationTimeline
         {...props}
         {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        {...(jump
+          ? {
+              findExpanded: true,
+              activeFindMatch: { entryId: jump.entryId, runId: jump.runId, occurrence: 0 },
+              findNavigationId: jump.navigationId,
+            }
+          : {})}
+        liveFollowEnabled={!jump && !findOpen && props.liveFollowEnabled}
       />
     </McpServerIconsProvider>
   );
@@ -2182,6 +2192,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const selectedFlag = useContext(FlagContext)?.jump;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2199,6 +2210,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
+        "group/flag relative",
+        selectedFlag?.entryId === row.id &&
+          "rounded-lg bg-warning/10 ring-1 ring-inset ring-warning/30",
         isWorkLogRow || isWorkLogEvent
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
@@ -2231,6 +2245,19 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
+      {(row.kind === "work" && row.groupedEntries[0]?.questionAnswer) ||
+      row.kind === "html-render" ||
+      row.kind === "proposed-plan" ? (
+        <div className="absolute end-0 top-0 z-10 opacity-0 group-hover/flag:opacity-100 focus-within:opacity-100 has-[[data-flagged=true]]:opacity-100 pointer-coarse:opacity-100">
+          <FlagButton
+            itemId={
+              row.kind === "work"
+                ? row.groupedEntries[0]?.projectedItem?.sourceItemId
+                : TurnItemId.make(row.id)
+            }
+          />
+        </div>
+      ) : null}
       {isWorkLogRow ? (
         <WorkLogBlock
           continues={row.continuesWorkLog}

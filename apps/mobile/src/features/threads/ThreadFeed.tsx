@@ -38,6 +38,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   MessageId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
@@ -266,6 +267,7 @@ import {
   mediaVideoThumbnailKey,
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
+import { FlagButton } from "./MessageFlags";
 import { CopyTextButton } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -1937,6 +1939,7 @@ function ThreadHomeWidgetUnsupported() {
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
+  readonly itemId: import("@t3tools/contracts/baseSchemas").TurnItemId | undefined;
   readonly environmentId: EnvironmentId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
@@ -2045,6 +2048,7 @@ function ThreadAutomationMessageRow(props: {
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.timestampLabel}
           </Text>
+          <FlagButton itemId={props.itemId} tintColor={props.iconSubtleColor} />
           <UserMessageCopyButton
             text={props.text}
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
@@ -2291,6 +2295,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       />
       {showAssistantMeta ? (
         <View className="mt-1 flex-row items-center gap-1">
+          <FlagButton itemId={message.projectedItem?.sourceItemId} tintColor={iconSubtleColor} />
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
@@ -2528,19 +2533,22 @@ function renderFeedEntry(
 
   if (entry.type === "html-render") {
     return (
-      <ThreadHtmlRender
-        citeItemId={props.canCiteInThread ? entry.itemId : undefined}
-        onCite={
-          props.onCiteAssistantText &&
-          ((text) =>
-            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)) ?? false)
-        }
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        render={entry.render}
-        frameWidth={props.contentWidth}
-        iconColor={iconSubtleColor}
-      />
+      <View>
+        <FlagButton itemId={TurnItemId.make(entry.itemId)} tintColor={iconSubtleColor} />
+        <ThreadHtmlRender
+          citeItemId={props.canCiteInThread ? entry.itemId : undefined}
+          onCite={
+            props.onCiteAssistantText &&
+            ((text) =>
+              props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)) ?? false)
+          }
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          render={entry.render}
+          frameWidth={props.contentWidth}
+          iconColor={iconSubtleColor}
+        />
+      </View>
     );
   }
 
@@ -2834,6 +2842,7 @@ function renderFeedEntry(
       const rowId = `automation:${message.id}`;
       return (
         <ThreadAutomationMessageRow
+          itemId={message.projectedItem?.sourceItemId}
           environmentId={props.environmentId}
           text={presentation.text}
           context={message.context}
@@ -3173,6 +3182,10 @@ function renderFeedEntry(
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
               ) : null}
+              <FlagButton
+                itemId={message.projectedItem?.sourceItemId}
+                tintColor={iconSubtleColor}
+              />
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
                   text={renderedText}

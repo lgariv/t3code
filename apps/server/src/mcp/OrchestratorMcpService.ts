@@ -4459,6 +4459,29 @@ const make = Effect.gen(function* () {
         input.threadId,
         requestedRunLimit,
       );
+      const flags = target.thread.messageFlags ?? [];
+      if (input.flagIndex !== undefined && input.itemId === undefined) {
+        const flag = flags[input.flagIndex];
+        if (!flag) {
+          return {
+            thread: threadDetail(
+              scope,
+              target,
+              runCount,
+              shell.visibleItemCount,
+              shell,
+              yield* Clock.currentTimeMillis,
+              true,
+            ),
+            flagCount: flags.length,
+            items: [],
+            recentRuns: [],
+            nextPosition: null,
+            hasMore: false,
+          };
+        }
+        input = { ...input, itemId: flag.itemId, view: "activity" };
+      }
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
@@ -4478,6 +4501,7 @@ const make = Effect.gen(function* () {
       const exactActivity = view === "activity" && itemId !== undefined;
       let timeline = visible;
       if (
+        input.flagIndex === undefined &&
         exactActivity &&
         visible.items.length === 0 &&
         sideChatContextThreadId(target.thread.lineage) !== null &&
@@ -4637,6 +4661,7 @@ const make = Effect.gen(function* () {
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
       if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       return pageFor({
+        ...(input.flagIndex === undefined ? {} : { flagCount: flags.length }),
         thread,
         recentRuns,
         items,

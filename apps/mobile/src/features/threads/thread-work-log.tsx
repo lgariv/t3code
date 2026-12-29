@@ -1,5 +1,6 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { FlagButton } from "./MessageFlags";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -600,6 +601,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   if (plan?.type === "proposed_plan") {
     return (
       <ProposedPlanCard
+        itemId={plan.id}
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
@@ -1481,7 +1483,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     >
       <WorkLogPressable
         trailing={
-          readRef && readTitle ? (
+          answer ? (
+            <FlagButton itemId={row.projectedItem.sourceItemId} />
+          ) : readRef && readTitle ? (
             <ThreadReadWorkLogLink
               target={readRef}
               sourceEnvironmentId={props.environmentId}

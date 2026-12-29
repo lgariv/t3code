@@ -8,6 +8,10 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
   const decode = Schema.decodeUnknownExit(
     OrchestratorToolkit.tools.t3_thread_update.parametersSchema,
   );
+  expect(Exit.isFailure(decode({ action: "unflag", itemId: "item" }))).toBe(true);
+  expect(Exit.isSuccess(decode({ action: "flag", itemId: "item", userRequested: true }))).toBe(
+    true,
+  );
   expect(Exit.isFailure(decode({ action: "rename" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "regenerate_title", title: "New" }))).toBe(true);
   expect(Exit.isSuccess(decode({ action: "rename", title: "New", environmentId: undefined }))).toBe(

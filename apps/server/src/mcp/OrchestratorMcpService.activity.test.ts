@@ -632,6 +632,27 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
       const projection = makeProjection(shell, {
+        thread: {
+          ...idleThreadProjection(shell).thread,
+          messageFlags: [
+            {
+              createdAt: DateTime.formatIso(now),
+              itemId,
+              entryId: itemId,
+              runId: activeRunId,
+              type: "reasoning",
+              preview: "",
+            },
+            {
+              createdAt: DateTime.formatIso(now),
+              itemId: replyId,
+              entryId: "reply",
+              runId: activeRunId,
+              type: "assistant_message",
+              preview: "",
+            },
+          ],
+        },
         runs: [
           ...Array.from({ length: 5 }, (_, index) =>
             makeRun({
@@ -723,6 +744,32 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const last = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          flagIndex: 0,
+          maxCharsPerItem: 1,
+        });
+        expect((yield* encodeThreadRead(last)).flagCount).toBe(2);
+        const continuation = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          flagIndex: 1,
+          itemId: last.items[0]!.itemId,
+          textOffset: last.items[0]!.nextTextOffset!,
+          maxCharsPerItem: 1,
+          view: "activity",
+        });
+        expect(continuation.items[0]).toMatchObject({ itemId, text: "😀" });
+        expect(last.items[0]).toMatchObject({ itemId, text: "a", nextTextOffset: 1 });
+        const previous = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          flagIndex: 1,
+        });
+        expect(previous.items[0]?.itemId).toBe(replyId);
+        const beyond = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          flagIndex: 2,
+        });
+        expect(beyond).toMatchObject({ flagCount: 2, items: [] });
         for (const [maxCharsPerItem, expected] of [
           [2, ["a", "😀", "bc"]],
           [1, ["a", "😀", "b", "c"]],

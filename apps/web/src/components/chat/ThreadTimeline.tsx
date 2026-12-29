@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { type ComponentProps, useLayoutEffect } from "react";
+import { FlagContext } from "./MessageFlags";
+import { type ComponentProps, type ContextType, useEffect, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useThreadNodes, useTimelineVisibleTurnItems } from "../../state/entities";
@@ -20,6 +21,8 @@ import { MessagesTimeline } from "./MessagesTimeline";
  * assistant text reaches only its own row, through useAssistantMessageText.
  */
 export function ThreadTimeline({
+  messageFlags,
+  onFlagJumpEnd,
   threadDetailRef,
   entriesInput,
   draftEntries,
@@ -28,6 +31,8 @@ export function ThreadTimeline({
   detailLoading,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  messageFlags?: ContextType<typeof FlagContext>;
+  onFlagJumpEnd?: () => void;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   /** Without the nodes: every tool call replaces them, so the timeline reads them itself. */
@@ -64,9 +69,19 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
+  const jump = messageFlags?.jump;
+  const loaded = jump && displayedEntries.some((entry) => entry.id === jump.entryId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start the highlight timer only after remote history has reached the target
+  useEffect(() => {
+    if (!jump || !onFlagJumpEnd) return;
+    const timeout = setTimeout(onFlagJumpEnd, loaded ? 2200 : 30000);
+    return () => clearTimeout(timeout);
+  }, [jump, loaded, onFlagJumpEnd]);
   return (
-    <FileLinkOpenerContext value={openFileLinkFromChat}>
-      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
-    </FileLinkOpenerContext>
+    <FlagContext value={messageFlags ?? null}>
+      <FileLinkOpenerContext value={openFileLinkFromChat}>
+        <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+      </FileLinkOpenerContext>
+    </FlagContext>
   );
 }

@@ -67,6 +67,14 @@ function metadataCommand(input: {
   readonly update: ThreadMetadataMcpUpdateInput;
 }): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
   switch (input.update.action) {
+    case "flag":
+    case "unflag":
+      return {
+        type: "thread.metadata.update",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        messageFlag: { itemId: input.update.itemId!, flagged: input.update.action === "flag" },
+      };
     case "rename":
       return {
         type: "thread.metadata.update",

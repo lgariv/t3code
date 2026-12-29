@@ -16,9 +16,11 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { FlagButton } from "./MessageFlags";
 import { CopyTextButton } from "./CopyTextButton";
 
 export function ProposedPlanCard(props: {
+  readonly itemId: import("@t3tools/contracts/baseSchemas").TurnItemId;
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string | null | undefined;
   readonly markdown: string;
@@ -64,6 +66,7 @@ export function ProposedPlanCard(props: {
         <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
           {proposedPlanTitle(props.markdown) ?? gt`Proposed plan`}
         </Text>
+        <FlagButton itemId={props.itemId} />
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
       {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}

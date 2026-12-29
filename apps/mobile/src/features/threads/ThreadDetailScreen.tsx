@@ -65,12 +65,12 @@ import {
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type {
-  EnvironmentId,
-  MessageId,
-  RuntimeRequestId,
-  RunId,
-} from "@t3tools/contracts/baseSchemas";
+import { FlagContext } from "./MessageFlags";
+import { Menu } from "../../components/ui/Menu";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { Pressable } from "react-native";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RuntimeRequestId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
@@ -186,6 +186,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
+  requestThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
 } from "@t3tools/client-runtime/thread-message-jump";
@@ -218,6 +219,7 @@ import {
 import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
+  useThreadOutline,
   useQuietThreadStructure,
   useQuietVisibleTurnItemsValue,
   useTimelineVisibleTurnItems,
@@ -671,6 +673,9 @@ function ThreadDetailBody(
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
+  const flags =
+    useThreadOutline(props.selectedThreadDetailRef)?.projection.thread.messageFlags ?? [];
+  const updateFlag = useAtomCommand(threadEnvironment.updateMetadata);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
@@ -1134,6 +1139,7 @@ function ThreadDetailBody(
         return (
           String(item.id) === String(jumpMessageId) &&
           (item.type === "proposed_plan" ||
+            item.type === "user_input_request" ||
             (item.type === "dynamic_tool" &&
               item.status === "completed" &&
               htmlRenderFromToolItem(item) !== undefined))
@@ -1942,20 +1948,64 @@ function ThreadDetailBody(
               />
             )}
           >
-            <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
-                </McpServerIconsProvider>
-              </ColumnWidth>
-            </WorkspaceMutationIdProvider>
+            <FlagContext.Provider
+              value={{
+                flags,
+                toggle: props.canOperateThread
+                  ? (itemId, flagged) => {
+                      void updateFlag({
+                        environmentId: props.environmentId,
+                        input: {
+                          threadId: props.selectedThread.id,
+                          messageFlag: { itemId, flagged },
+                        },
+                      });
+                    }
+                  : null,
+              }}
+            >
+              <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
+                <ColumnWidth width={columnWidth}>
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </McpServerIconsProvider>
+                </ColumnWidth>
+              </WorkspaceMutationIdProvider>
+              {flags.length > 0 ? (
+                <View
+                  className="absolute right-3 rounded-full bg-screen"
+                  style={{ top: navigationHeaderHeight + 8 }}
+                >
+                  <Menu
+                    actions={flags.map((flag) => ({
+                      id: flag.itemId,
+                      title: flag.preview || flag.type,
+                      image: "flag",
+                    }))}
+                    onPressAction={({ nativeEvent }) => {
+                      const flag = flags.find((item) => item.itemId === nativeEvent.event);
+                      if (flag)
+                        requestThreadMessageJump(selectedThreadKey, MessageId.make(flag.entryId));
+                    }}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Flagged messages`}
+                      className="size-10 items-center justify-center"
+                    >
+                      <SymbolView name="flag.fill" tintColor="#d97706" size={16} />
+                    </Pressable>
+                  </Menu>
+                </View>
+              ) : null}
+            </FlagContext.Provider>
           </RenderErrorBoundary>
         </View>
       ) : (

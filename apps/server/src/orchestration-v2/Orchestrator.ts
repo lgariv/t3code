@@ -5869,6 +5869,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let messageFlags = thread.messageFlags;
+    if (command.type === "thread.metadata.update" && command.messageFlag) {
+      const { itemId, flagged } = command.messageFlag;
+      const flags = messageFlags ?? [];
+      if (!flagged) {
+        messageFlags = flags.filter((flag) => flag.itemId !== itemId);
+      } else if (!flags.some((flag) => flag.itemId === itemId)) {
+        const page = yield* projectionStore
+          .getTimelinePage(thread.id, {
+            itemId,
+            view: "activity",
+            limit: 1,
+          })
+          .pipe(mapDispatchError(command));
+        const item = page.items[0]?.item;
+        if (!item) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This message is no longer available.",
+          });
+        }
+        const message = item.type === "user_message" || item.type === "assistant_message";
+        const text = message
+          ? item.text
+          : item.type === "proposed_plan"
+            ? item.markdown
+            : item.type === "user_input_request"
+              ? Object.values(item.questionAnswer?.questionTextById ?? {}).join(" · ")
+              : item.title;
+        messageFlags = [
+          {
+            itemId,
+            createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+            entryId: message ? item.messageId : item.id,
+            runId: item.runId,
+            type: item.type,
+            preview: (text ?? "")
+              .slice(0, 120)
+              .toWellFormed()
+              .replace(/\s+/g, " ")
+              .replace(/\*\*|__|`/g, "")
+              .trim(),
+          },
+          ...flags,
+        ];
+      }
+    }
     if (command.type === "thread.group.set") {
       // Older clients drop the icon, so the membership check reads only id and name.
       const sameGroup = (group: ThreadGroup | null | undefined) =>
@@ -6730,6 +6778,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(command.messageFlag === undefined ? {} : { messageFlags }),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
