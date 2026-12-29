@@ -2193,6 +2193,36 @@ function getItemType(item: MessagesTimelineRow) {
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
   const jump = useContext(FlagContext)?.jump;
+  const arrivalRef = useRef<HTMLDivElement>(null);
+  const arrivalId = jump?.entryId === row.id ? jump.navigationId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replay the pulse when a virtualized destination mounts or is visited again
+  useLayoutEffect(() => {
+    if (arrivalId === null) return;
+    const root = arrivalRef.current;
+    const bubble = root?.querySelector("[data-user-message-bubble]");
+    const target =
+      bubble ??
+      root?.querySelector("[data-thread-find-text] .chat-markdown") ??
+      root?.querySelector("[data-thread-find-text]");
+    if (!target) return;
+    const reduced = target.ownerDocument.defaultView?.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const emphasis = bubble
+      ? { backgroundColor: "color-mix(in srgb, var(--primary) 20%, var(--message-surface))" }
+      : { color: "color-mix(in srgb, var(--primary) 76%, var(--foreground))" };
+    // Anchor the bubble to its edge and bound growth for multi-screen messages.
+    const origin = bubble
+      ? { transformOrigin: bubble.matches(":dir(rtl)") ? "left" : "right" }
+      : {};
+    const growth = Math.min(bubble ? 0.025 : 0.01, 8 / target.clientHeight);
+    const peak = reduced ? emphasis : { ...emphasis, scale: String(1 + growth) };
+    const pulse = target.animate([origin, { ...origin, ...peak, offset: 0.32 }, origin], {
+      duration: 900,
+      easing: "ease-in-out",
+    });
+    return () => pulse.cancel();
+  }, [arrivalId]);
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2236,6 +2266,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           ? "group/assistant"
           : null,
       )}
+      ref={arrivalRef}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
       data-message-id={
@@ -2243,18 +2274,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {jump?.entryId === row.id ? (
-        <span
-          key={jump.navigationId}
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute z-10 h-5 w-0.5 animate-flag-arrival rounded-full bg-primary motion-reduce:animate-none",
-            row.kind === "message" && row.message.role === "user"
-              ? "end-1 top-3"
-              : "start-0 top-0.5",
-          )}
-        />
-      ) : null}
       {(row.kind === "work" && row.groupedEntries[0]?.questionAnswer) ||
       row.kind === "html-render" ||
       row.kind === "proposed-plan" ? (
