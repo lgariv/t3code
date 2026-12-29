@@ -1,0 +1,32 @@
+name: Verify Flag messages
+on:
+  push:
+    branches: [verify/flag-messages-1229]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'lgariv/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PATCH_BASE: f2d080af0f7424cc5d20f0f5edd6fa62b24b18b2
+      PATCH_HEAD: 021fdb9631035bef122bf41557e0130fa9257b00
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - name: Check the feature commit
+        run: |
+          git switch --detach "$PATCH_HEAD"
+          git merge-base --is-ancestor "$PATCH_BASE" HEAD
+          git diff --check "$PATCH_BASE" HEAD
+          git diff --stat "$PATCH_BASE" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Verify agent reads and context budget
+        run: vp test run apps/server/src/provider/AgentContextBudget.test.ts apps/server/src/mcp/OrchestratorMcpService.activity.test.ts apps/server/src/mcp/toolkits/orchestrator/tools.test.ts
+      - name: Verify changed packages
+        run: vp run check:changed "$PATCH_BASE" --concurrency 1 --timeout 900
