@@ -858,7 +858,7 @@ export function resolveThreadStatusPresentation(
                     label: gt({ context: "thread status" })`Waiting`,
                     icon: "waiting" as const,
                   }),
-          className: input.pullRequestWait ? "text-warning-foreground" : "text-muted-foreground",
+          className: "text-warning-foreground",
         }
       : input.status === "approval"
         ? {
@@ -1596,6 +1596,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  // The watch can outlive the wait. Compact rows and custom layouts can omit the PR badge.
+  const statusShowsWatch =
+    topStatus?.icon === "waitingPullRequest" &&
+    !pendingSync &&
+    variant !== "slim" &&
+    (variant === "card" || variantAction !== "unsnooze" || props.snoozedUntil === null);
+  const showWatchEye =
+    !statusShowsWatch &&
+    thread.pullRequests.some(
+      (link) => link.watch !== undefined && link.source !== "stack-dismissed",
+    );
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1645,6 +1656,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
+      {showWatchEye ? (
+        <EyeIcon
+          role="img"
+          aria-label={gt({
+            context: "thread status: waits for any pull request news",
+          })`Watching PR`}
+          className="mr-1 inline-block size-3.5 align-text-bottom text-warning-foreground"
+        />
+      ) : null}
       {thread.title}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
@@ -1947,27 +1967,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
-        // Passing checks can release the thread while the watch remains active.
-        if (
-          prBadge &&
-          topStatus?.icon !== "waitingPullRequest" &&
-          thread.pullRequests.some(
-            (link) => link.watch !== undefined && link.source !== "stack-dismissed",
-          )
-        ) {
-          return (
-            <span className="inline-flex min-w-0 items-center gap-1">
-              <EyeIcon
-                role="img"
-                aria-label={gt({
-                  context: "thread status: waits for any pull request news",
-                })`Watching PR`}
-                className="size-3 shrink-0 text-warning-foreground"
-              />
-              {prBadge}
-            </span>
-          );
-        }
         return prBadge;
       case "issues":
         return issueBadge;
